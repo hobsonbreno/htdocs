@@ -32,7 +32,7 @@ function render(){const grid=document.getElementById('grid');grid.innerHTML='';l
  document.getElementById('note').textContent=state.mode==='conf'?'Confira sabor por sabor ao retirar. Use + e − ou toque no número para digitar. Quando bater exatamente 200, o botão libera o modo PDV.':'Toque no card do sabor a cada picolé entregue. A quantidade baixa na hora e fica salva offline.';
  save()}
 function change(id,d){state.counts[id]=Math.max(0,state.counts[id]+d);render()}
-function editCount(id){const f=flavors.find(x=>x.id===id);const v=prompt(`Quantidade conferida de ${f.name}:`,state.counts[id]);if(v!==null&&v.trim()!==''){state.counts[id]=Math.max(0,parseInt(v)||0);render()}}
+function editCount(id){const f=flavors.find(x=>x.id===id);const v=prompt(`Quantidade conferida de ${f.name}:`,state.counts[id]||'');if(v!==null&&v.trim()!==''){state.counts[id]=Math.max(0,parseInt(v)||0);render()}}
 function fillExpected(){if(confirm('Preencher a conferência exatamente pelo negociado?')){flavors.forEach(f=>state.counts[f.id]=f.expected);render()}}
 function startPdv(){state.stock={...state.counts};state.history=[];state.mode='pdv';render()}
 function backConf(){if(confirm('Voltar à conferência? O estoque do PDV será refeito ao iniciar novamente.')){state.mode='conf';render()}}
