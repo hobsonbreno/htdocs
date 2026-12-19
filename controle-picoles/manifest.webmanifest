@@ -1,0 +1,1 @@
+{"name": "Controle de Picolés Sorvete Mania", "short_name": "Picolés", "start_url": ".", "scope": ".", "display": "standalone", "background_color": "#fff7ed", "theme_color": "#7c2d12", "icons": [{"src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}]}
