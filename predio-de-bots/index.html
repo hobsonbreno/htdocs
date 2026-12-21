@@ -189,7 +189,7 @@ padding:.08rem .5rem;font-size:.7rem;font-weight:900}
   </section>
   <section class="panel" aria-label="Família, sócios e acionistas">
     <h2>Família no prédio — sócios e acionistas</h2>
-    <p class="sub">Sede na Beira Mar, em Fortaleza/CE, como nas fotos: baía curva de mar turquesa, espigão, jangadas, areia com guarda-sóis e quiosques, calçadão com coqueiros, Avenida Beira Mar curva com carros e ônibus, parede de prédios, avião e helicóptero no céu, navio ao fundo, vizinhos McDonald's, Burger King, steakhouse e Carneiro do Ordones, guardas de trânsito, corredores e quiosques vivos. O bem-estar vale para todos, inclusive a diretoria: Natália, Hobson e os filhos almoçam nos restaurantes vizinhos e quiosques, vão à praia, correm e pedalam na Beira Mar, fazem reunião no térreo apresentando resultados e têm autonomia total: rondas de fiscalização por todos os andares e setores, cobrando resultado, meta e risco de cada bot, conforme a hora real. Nas folgas os bots também descem para a praia pegar sol e tomar banho de mar. Na portaria, Camila recepcionista e Jorge segurança. Botão Dia/Noite no canto do cenário. Tráfego e cenário simulados em tempo real, não é dado real de trânsito.</p>
+    <p class="sub">Sede na Beira Mar, em Fortaleza/CE, como nas fotos: baía curva de mar turquesa, espigão, jangadas, areia com guarda-sóis e quiosques, calçadão com coqueiros, Avenida Beira Mar curva com carros e ônibus, parede de prédios, avião e helicóptero no céu, navio ao fundo, vizinhos McDonald's, Burger King, steakhouse e Carneiro do Ordones, guardas de trânsito, corredores e quiosques vivos. O bem-estar vale para todos, inclusive a diretoria: Natália, Hobson e os filhos almoçam nos restaurantes vizinhos e quiosques, vão à praia, correm e pedalam na Beira Mar, daily da diretoria só da família, daily com cada time e reunião de gestores no térreo com telão de resultados; depois da fiscalização cada um volta ao seu posto acompanhando indicadores, e têm autonomia total: rondas de fiscalização por todos os andares e setores, cobrando resultado, meta e risco de cada bot, conforme a hora real. Nas folgas os bots também descem para a praia pegar sol e tomar banho de mar. Na portaria, Camila recepcionista e Jorge segurança. Botão Dia/Noite no canto do cenário. Tráfego e cenário simulados em tempo real, não é dado real de trânsito.</p>
     <div class="train-grid">
       <article class="train-card"><h3>Natália</h3><span class="phase">Esposa e sócia CEO</span><p>15º andar, Diretoria, junto com Hobson, diretor CTO.</p></article>
       <article class="train-card"><h3>Hobson</h3><span class="phase">Fundador e diretor CTO</span><p>15º andar, Diretoria e kill switch do prédio.</p></article>
@@ -4570,7 +4570,11 @@ function makeCar(color,cz_bus){var g=new ut;Ot.add(g);var L=cz_bus?7.6:3.7;
  cbox(g,L*.94,.16,1.78,cmat(0xf8fafc,0x475569,{rough:.5}),0,1.82,0,0,false);
  cbox(g,L*.72,.42,1.82,cmat(0x111827,0x030712,{rough:.9}),0,.34,0,0,false);
  cbox(g,.12,.24,.95,cmat(0xfff2b0,0xfff2b0,{glow:true}),L/2+.04,.8,0,0,false).castShadow=false;
- cbox(g,.12,.22,.95,cmat(0xef4444,0xef4444,{glow:true}),-L/2-.04,.8,0,0,false).castShadow=false;
+ var vidaFreio_mat=new ui({color:0x7f1d1d,emissive:0xef4444,emissiveIntensity:.25,roughness:.4});
+ [-.55,.55].forEach(function(vidaFreio_off){
+  var vidaFreio_lamp=cbox(g,.14,.26,.34,vidaFreio_mat,-L/2-.05,.8,vidaFreio_off,0,false);
+  vidaFreio_lamp.castShadow=false});
+ g.userData.vidaFreioMat=vidaFreio_mat;
  return g}
 var carColors=[0xf8fafc,0xe5e7eb,0xef4444,0x2563eb,0xf59e0b,0x22c55e,0x111827,0x94a3b8];
 /* Tráfego seguro: faixa e sentido fixos, nascimento espaçado, sem sobreposição.
@@ -4632,13 +4636,26 @@ for(var trafegoSeguro_pi=0;trafegoSeguro_pi<6;trafegoSeguro_pi++){
 function trafegoSeguro_wrapDist(trafegoSeguro_d,trafegoSeguro_range){
  trafegoSeguro_d%=trafegoSeguro_range;
  if(trafegoSeguro_d<0)trafegoSeguro_d+=trafegoSeguro_range;return trafegoSeguro_d}
-function fluxoPedestre_crosswalkOccupied(){
- var fluxoPedestre_occ=Mi.some(function(fluxoPedestre_p){
-  return fluxoPedestre_p.floor===1&&Math.abs(fluxoPedestre_p.pos3.x)<3.4&&
-   Math.abs(fluxoPedestre_p.pos3.z-avenueZ(fluxoPedestre_p.pos3.x))<6.4});
- if(fluxoPedestre_occ)return true;
+/* Pedestre na faixa OU prestes a entrar (esperando na cabeceira com
+   rota de travessia) segura TODAS as faixas de rolamento: nenhuma
+   libera enquanto houver gente na faixa ou na intenção de atravessar. */
+function fluxoPedestre_pedestrianIntent(){
+ var fluxoPedestre_az=avenueZ(0);
+ var fluxoPedestre_bot=Mi.some(function(fluxoPedestre_p){
+  if(fluxoPedestre_p.floor!==1)return false;
+  var fluxoPedestre_dz=Math.abs(fluxoPedestre_p.pos3.z-fluxoPedestre_az);
+  if(Math.abs(fluxoPedestre_p.pos3.x)<3.8&&fluxoPedestre_dz<7.4)return true;
+  var fluxoPedestre_next=fluxoPedestre_p.path&&fluxoPedestre_p.path[0];
+  return Math.abs(fluxoPedestre_p.pos3.x)<4.2&&
+   Math.abs(fluxoPedestre_dz-8.2)<2.6&&
+   !!(fluxoPedestre_p.fluxoPedestre_crossing||
+      (fluxoPedestre_next&&fluxoPedestre_next.fluxoPedestre_cross))});
+ if(fluxoPedestre_bot)return true;
  return trafegoSeguro_crossers.some(function(fluxoPedestre_p){
-  return Math.abs(fluxoPedestre_p.z-avenueZ(0))<6.4})}
+  return fluxoPedestre_p.fluxoPedestre_state==="atravessando"||
+   Math.abs(fluxoPedestre_p.z-fluxoPedestre_az)<7.4})}
+function fluxoPedestre_crosswalkOccupied(){
+ return fluxoPedestre_pedestrianIntent()}
 var fluxoPedestre_simTime=0;
 function trafegoSeguro_update(trafegoSeguro_t,trafegoSeguro_step){
  fluxoPedestre_simTime+=trafegoSeguro_step;
@@ -4673,24 +4690,30 @@ function trafegoSeguro_update(trafegoSeguro_t,trafegoSeguro_step){
   /* linhas de parada: semáforo dos cruzamentos e faixa de pedestres */
   var trafegoSeguro_stops=[];
   if(!trafegoSeguro_c.vertical){
+   /* amarelo já é parar; pedestre presente segura mesmo no verde */
    if(trafegoSeguro_sig.avenida!=="verde"||fluxoPedestre_occupied){
     crossStreets.forEach(function(trafegoSeguro_sx){
      trafegoSeguro_stops.push(trafegoSeguro_c.cz_dir*
-       (trafegoSeguro_sx-trafegoSeguro_c.cz_dir*8));});
-    trafegoSeguro_stops.push(trafegoSeguro_c.cz_dir*(-trafegoSeguro_c.cz_dir*6.5));}
-  }else if(trafegoSeguro_sig.transversal!=="verde"){
+       (trafegoSeguro_sx-trafegoSeguro_c.cz_dir*10.5));});
+    trafegoSeguro_stops.push(trafegoSeguro_c.cz_dir*(-trafegoSeguro_c.cz_dir*9.5));}
+  }else if(trafegoSeguro_sig.transversal!=="verde"||fluxoPedestre_occupied){
    var trafegoSeguro_az=avenueZ(trafegoSeguro_c.lane);
    trafegoSeguro_stops.push(trafegoSeguro_c.cz_dir*
-     (trafegoSeguro_az-trafegoSeguro_c.cz_dir*9.5));}
+     (trafegoSeguro_az-trafegoSeguro_c.cz_dir*11.5));}
   trafegoSeguro_stops.forEach(function(trafegoSeguro_stopS){
    var trafegoSeguro_d=trafegoSeguro_wrapDist(
      trafegoSeguro_stopS-trafegoSeguro_s,trafegoSeguro_range)-
      trafegoSeguro_c.trafegoSeguro_len/2;
-   if(trafegoSeguro_d>-.4&&trafegoSeguro_d<26)
+   if(trafegoSeguro_d>-.4&&trafegoSeguro_d<42)
     trafegoSeguro_target=Math.min(trafegoSeguro_target,
-      Math.max(0,(trafegoSeguro_d-.6)*.75));});
+      Math.max(0,(trafegoSeguro_d-1.2)*.5));});
   /* aceleração/freio suaves e avanço sem invadir o da frente */
-  var trafegoSeguro_acc=trafegoSeguro_target>trafegoSeguro_c.trafegoSeguro_v?3.2:9;
+  var trafegoSeguro_acc=trafegoSeguro_target>trafegoSeguro_c.trafegoSeguro_v?3.2:12;
+  /* luz de freio acesa freando ou parado segurando a faixa */
+  if(trafegoSeguro_c.g.userData.vidaFreioMat)
+   trafegoSeguro_c.g.userData.vidaFreioMat.emissiveIntensity=
+    (trafegoSeguro_target<trafegoSeguro_c.trafegoSeguro_v-.25||
+     (trafegoSeguro_stops.length&&trafegoSeguro_c.trafegoSeguro_v<.4))?2.6:.25;
   trafegoSeguro_c.trafegoSeguro_v+=Math.max(-trafegoSeguro_acc*trafegoSeguro_step,
    Math.min(trafegoSeguro_acc*trafegoSeguro_step,
      trafegoSeguro_target-trafegoSeguro_c.trafegoSeguro_v));
@@ -4702,7 +4725,7 @@ function trafegoSeguro_update(trafegoSeguro_t,trafegoSeguro_step){
      trafegoSeguro_c.trafegoSeguro_len/2;
    if(trafegoSeguro_d>-.4)
     trafegoSeguro_move=Math.min(trafegoSeguro_move,
-      Math.max(0,trafegoSeguro_d-.6));});
+      Math.max(0,trafegoSeguro_d-1.2));});
   if(trafegoSeguro_gap<Infinity)
    trafegoSeguro_move=Math.min(trafegoSeguro_move,
      Math.max(0,trafegoSeguro_gap-trafegoSeguro_minGap*.55));
@@ -4805,12 +4828,29 @@ function fluxoPedestre_audit(){
   else if((fluxoPedestre_sig.pedestre||fluxoPedestre_sig.fluxoPedestre_flash)&&
       Math.abs(fluxoPedestre_c.z-avenueZ(fluxoPedestre_c.x))<7)
    fluxoPedestre_viol.push("carro transversal no cruzamento no verde de pedestre")});
+ var fluxoPedestre_minDist=Infinity,fluxoPedestre_nearest=null;
+ cars.forEach(function(fluxoPedestre_c){
+  if(fluxoPedestre_c.vertical)return;
+  var fluxoPedestre_front=Math.abs(fluxoPedestre_c.x)-
+   fluxoPedestre_c.trafegoSeguro_len/2-2.3;
+  if(fluxoPedestre_front<fluxoPedestre_minDist){
+   fluxoPedestre_minDist=fluxoPedestre_front;
+   fluxoPedestre_nearest={x:fluxoPedestre_c.x,lane:fluxoPedestre_c.lane,
+    speed:fluxoPedestre_c.trafegoSeguro_v,
+    brake:fluxoPedestre_c.g.userData.vidaFreioMat?
+     fluxoPedestre_c.g.userData.vidaFreioMat.emissiveIntensity:null}}});
+ if(fluxoPedestre_occ&&fluxoPedestre_minDist<0)
+  fluxoPedestre_viol.push("frente do carro invadiu a faixa com pedestre presente: "+
+   fluxoPedestre_minDist.toFixed(2));
  return{signal:fluxoPedestre_sig,occupied:fluxoPedestre_occ,
+  intent:fluxoPedestre_pedestrianIntent(),
+  minCarCrosswalkDist:fluxoPedestre_minDist,nearestCar:fluxoPedestre_nearest,
   violations:fluxoPedestre_viol}}
 window.__fluxoPedestre={audit:fluxoPedestre_audit,
  signal:function(){return trafegoSeguro_signal(window.__fluxoPedestreSimTime||0)},
  crossers:trafegoSeguro_crossers,cars:cars,people:Mi,
- occupied:fluxoPedestre_crosswalkOccupied};
+ occupied:fluxoPedestre_crosswalkOccupied,
+ intent:fluxoPedestre_pedestrianIntent};
 /* Avião cruzando sobre o mar */
 plane=new ut;Ot.add(plane);
 var cz_fus=ccyl(plane,.85,1.05,13,cmat(0xf8fafc,0x94a3b8,{rough:.42,metal:.18}),0,0,0,14);cz_fus.rotation.z=Math.PI/2;
@@ -4952,8 +4992,8 @@ var praiaViva_anim=[];
  for(var praiaViva_z=0;praiaViva_z<6;praiaViva_z++)
    cbox(Ot,4.6,.07,.85,cmat(0xffffff,0xe2e8f0),0,.04,11.5+praiaViva_z*1.7).castShadow=false;
  /* linhas de parada antes da faixa, nos dois sentidos */
- cbox(Ot,.55,.08,4.6,cmat(0xffffff,0xe2e8f0),-6.5,.05,avenueZ(0)-2.6).castShadow=false;
- cbox(Ot,.55,.08,4.6,cmat(0xffffff,0xe2e8f0),6.5,.05,avenueZ(0)+2.6).castShadow=false;
+ cbox(Ot,.55,.08,4.6,cmat(0xffffff,0xe2e8f0),-9.5,.05,avenueZ(0)-2.6).castShadow=false;
+ cbox(Ot,.55,.08,4.6,cmat(0xffffff,0xe2e8f0),9.5,.05,avenueZ(0)+2.6).castShadow=false;
  /* faixas de pedestres nos cruzamentos com as transversais */
  crossStreets.forEach(function(fluxoPedestre_sx){
   for(var fluxoPedestre_k=-2;fluxoPedestre_k<=2;fluxoPedestre_k++)
@@ -5171,6 +5211,268 @@ var praiaViva_anim=[];
      return;}
    praiaViva_para.position.set(praiaViva_ps.x,praiaViva_ps.y,praiaViva_ps.z);
  });
+
+/* ===== Vida na orla: praia, barcos, surf e atendimento (2026-12-21) ===== */
+(function(){
+ var vidaOrla_anim=[],vidaOrla_dayGroups=[],vidaOrla_staffGroups=[];
+ function vidaOrla_person(vidaOrla_parent,vidaOrla_color,vidaOrla_scale,vidaOrla_hat){
+  var vidaOrla_g=new ut;vidaOrla_g.scale.setScalar(vidaOrla_scale||1);
+  (vidaOrla_parent||Ot).add(vidaOrla_g);
+  var vidaOrla_skin=cpick([0xd9a066,0xb97a4e,0xf2c49b,0x8a5a33]);
+  ccyl(vidaOrla_g,.17,.22,.95,cmat(vidaOrla_color,0x1e293b,{rough:.8}),0,.82,0,8);
+  csph(vidaOrla_g,.23,cmat(vidaOrla_skin,0x5b3a24,{rough:.8}),0,1.55,0);
+  var vidaOrla_armL=cbox(vidaOrla_g,.15,.72,.15,cmat(vidaOrla_color,0x1e293b),-.32,.88,0,0,false);
+  var vidaOrla_armR=cbox(vidaOrla_g,.15,.72,.15,cmat(vidaOrla_color,0x1e293b),.32,.88,0,0,false);
+  vidaOrla_armL.rotation.z=.18;vidaOrla_armR.rotation.z=-.18;
+  cbox(vidaOrla_g,.17,.55,.17,cmat(0x334155,0x111827),-.14,.28,0,0,false);
+  cbox(vidaOrla_g,.17,.55,.17,cmat(0x334155,0x111827),.14,.28,0,0,false);
+  if(vidaOrla_hat)ccyl(vidaOrla_g,.3,.34,.16,cmat(vidaOrla_hat,vidaOrla_hat),0,1.78,0,10);
+  vidaOrla_g.userData.vidaOrla_armL=vidaOrla_armL;
+  vidaOrla_g.userData.vidaOrla_armR=vidaOrla_armR;
+  return vidaOrla_g}
+ /* tomando sol: toalha, deitado ou sentado, guarda-sol ao lado */
+ var vidaOrla_sunbathers=[];
+ for(var vidaOrla_sb=0;vidaOrla_sb<18;vidaOrla_sb++){
+  var vidaOrla_sx=-126+vidaOrla_sb*14.5+((vidaOrla_sb*37)%7)-3;
+  if(Math.abs(vidaOrla_sx)<9)vidaOrla_sx+=16;
+  var vidaOrla_sz=shoreZ(vidaOrla_sx)-9.5-((vidaOrla_sb*53)%5);
+  var vidaOrla_grp=new ut;vidaOrla_grp.position.set(vidaOrla_sx,0,vidaOrla_sz);
+  vidaOrla_grp.rotation.y=-Math.atan(shoreSlope(vidaOrla_sx))+((vidaOrla_sb%5)-2)*.22;
+  Ot.add(vidaOrla_grp);vidaOrla_dayGroups.push(vidaOrla_grp);
+  cbox(vidaOrla_grp,1.15,.07,2.5,cmat(peopleColors[vidaOrla_sb%peopleColors.length],0x334155),0,.05,0,0,false);
+  ccyl(vidaOrla_grp,.04,.05,1.9,cmat(0xf8fafc,0x94a3b8),1.05,.9,-.7,7);
+  ccyl(vidaOrla_grp,.08,1.5,.55,cmat(umbrellaColors[vidaOrla_sb%umbrellaColors.length],0x334155,{rough:.75}),1.05,1.95,-.7,10,true);
+  var vidaOrla_p=vidaOrla_person(vidaOrla_grp,peopleColors[(vidaOrla_sb+3)%peopleColors.length],1);
+  if(vidaOrla_sb%3===2){vidaOrla_p.position.set(0,.02,.25);} /* sentado na toalha */
+  else{vidaOrla_p.rotation.x=-Math.PI/2+.12;vidaOrla_p.position.set(0,.28,.95);} /* deitado */
+  vidaOrla_sunbathers.push({g:vidaOrla_p,ph:vidaOrla_sb*1.37,lying:vidaOrla_sb%3!==2});}
+ /* frescobol: dupla com raquetes e bolinha indo e voltando */
+ var vidaOrla_fresco=[];
+ [[-58,-7.5],[44,-8.5]].forEach(function(vidaOrla_spot,vidaOrla_fi){
+  var vidaOrla_cx=vidaOrla_spot[0],vidaOrla_cz=shoreZ(vidaOrla_cx)+vidaOrla_spot[1];
+  var vidaOrla_pair=[];
+  [-2.6,2.6].forEach(function(vidaOrla_off,vidaOrla_pi){
+   var vidaOrla_pp=vidaOrla_person(Ot,peopleColors[(vidaOrla_fi*2+vidaOrla_pi)%peopleColors.length],1);
+   vidaOrla_pp.position.set(vidaOrla_cx+vidaOrla_off,0,vidaOrla_cz);
+   vidaOrla_pp.rotation.y=vidaOrla_pi?-Math.PI/2:Math.PI/2;
+   vidaOrla_dayGroups.push(vidaOrla_pp);
+   cbox(vidaOrla_pp,.5,.62,.07,cmat(0xf59e0b,0x92400e),.45,1.05,.25,0,false);
+   vidaOrla_pair.push(vidaOrla_pp);});
+  var vidaOrla_ball=csph(Ot,.17,cmat(0xf8fafc,0x94a3b8),vidaOrla_cx,1.3,vidaOrla_cz);
+  vidaOrla_dayGroups.push(vidaOrla_ball);
+  vidaOrla_fresco.push({pair:vidaOrla_pair,ball:vidaOrla_ball,cx:vidaOrla_cx,cz:vidaOrla_cz,ph:vidaOrla_fi*2.4});});
+ /* vôlei de praia: rede, 4 jogadores e bola em arco */
+ var vidaOrla_volley=(function(){
+  var vidaOrla_cx=82,vidaOrla_cz=shoreZ(82)-8.5,vidaOrla_grp=new ut;
+  vidaOrla_grp.position.set(vidaOrla_cx,0,vidaOrla_cz);Ot.add(vidaOrla_grp);
+  vidaOrla_dayGroups.push(vidaOrla_grp);
+  [-3.4,3.4].forEach(function(vidaOrla_off){
+   ccyl(vidaOrla_grp,.06,.08,2.5,cmat(0x64748b,0x1f2937),vidaOrla_off,1.25,0,8);});
+  var vidaOrla_net=cplane(vidaOrla_grp,6.8,.95,cbasic(0xf8fafc,0x475569,{opacity:.45,side:2}),0,1.95,0);
+  vidaOrla_net.castShadow=false;
+  var vidaOrla_players=[];
+  [[-2,-2.4],[-2,2.4],[2,-2.4],[2,2.4]].forEach(function(vidaOrla_pos,vidaOrla_pi){
+   var vidaOrla_pp=vidaOrla_person(vidaOrla_grp,peopleColors[vidaOrla_pi%peopleColors.length],1);
+   vidaOrla_pp.position.set(vidaOrla_pos[0],0,vidaOrla_pos[1]);
+   vidaOrla_pp.rotation.y=vidaOrla_pos[0]<0?Math.PI/2:-Math.PI/2;
+   vidaOrla_players.push(vidaOrla_pp);});
+  var vidaOrla_ball=csph(vidaOrla_grp,.3,cmat(0xf8fafc,0x94a3b8),0,2.6,0);
+  return{players:vidaOrla_players,ball:vidaOrla_ball};})();
+ /* crianças brincando na areia com baldinho e bola */
+ var vidaOrla_kids=[];
+ [[-24,-6],[18,-5.5],[64,-6.5]].forEach(function(vidaOrla_spot,vidaOrla_ki){
+  var vidaOrla_cx=vidaOrla_spot[0],vidaOrla_cz=shoreZ(vidaOrla_cx)+vidaOrla_spot[1];
+  for(var vidaOrla_k=0;vidaOrla_k<3;vidaOrla_k++){
+   var vidaOrla_kid=vidaOrla_person(Ot,peopleColors[(vidaOrla_ki+vidaOrla_k)%peopleColors.length],.62);
+   vidaOrla_kid.position.set(vidaOrla_cx+(vidaOrla_k-1)*1.5,0,vidaOrla_cz+((vidaOrla_k%2)*1.2-.6));
+   vidaOrla_kid.rotation.y=vidaOrla_k*2.1;vidaOrla_dayGroups.push(vidaOrla_kid);
+   vidaOrla_kids.push({g:vidaOrla_kid,ph:vidaOrla_ki*2+vidaOrla_k*1.4});}
+  ccyl(Ot,.34,.26,.5,cmat(0xef4444,0x7f1d1d),vidaOrla_cx+.7,.25,vidaOrla_cz+.9,10);
+  csph(Ot,.34,cmat(0xfacc15,0xa16207),vidaOrla_cx-1.1,.34,vidaOrla_cz+1.1);});
+ /* ambulantes: coco e picolé andando pela areia */
+ var vidaOrla_vendors=[];
+ [{x:-70,dir:1,kind:"coco"},{x:55,dir:-1,kind:"picole"}].forEach(function(vidaOrla_cfg){
+  var vidaOrla_g=new ut;Ot.add(vidaOrla_g);vidaOrla_dayGroups.push(vidaOrla_g);
+  var vidaOrla_p=vidaOrla_person(vidaOrla_g,0x22c55e,1,0xfacc15);
+  vidaOrla_p.position.set(-.9,0,0);vidaOrla_p.rotation.y=Math.PI/2;
+  cbox(vidaOrla_g,1.5,.85,.95,cmat(vidaOrla_cfg.kind==="coco"?0x16a34a:0x0ea5e9,0x1e293b),.45,.62,0,0,false);
+  [-.55,.55].forEach(function(vidaOrla_off){
+   var vidaOrla_wheel=ccyl(vidaOrla_g,.3,.3,.09,cmat(0x111827,0x030712),.45,.3,vidaOrla_off,12);
+   vidaOrla_wheel.rotation.x=Math.PI/2;});
+  for(var vidaOrla_ci=0;vidaOrla_ci<5;vidaOrla_ci++)
+   csph(vidaOrla_g,.17,cmat(vidaOrla_cfg.kind==="coco"?0x65a30d:0xf472b6,0x334155),
+    .1+vidaOrla_ci*.18,1.18,(vidaOrla_ci%2?.22:-.22));
+  var vidaOrla_sign=Jo(vidaOrla_cfg.kind==="coco"?"COCO GELADO":"PICOLÉ","","#ffffff");
+  vidaOrla_sign.scale.set(2.2,.55,1);vidaOrla_sign.position.set(.45,1.85,0);
+  vidaOrla_g.add(vidaOrla_sign);
+  vidaOrla_vendors.push({g:vidaOrla_g,x:vidaOrla_cfg.x,dir:vidaOrla_cfg.dir,ph:Math.random()*6});});
+ /* barcos de pesca com pescador, vara e linha */
+ var vidaOrla_fishing=[];
+ for(var vidaOrla_fb=0;vidaOrla_fb<5;vidaOrla_fb++){
+  var vidaOrla_bx=-105+vidaOrla_fb*48,vidaOrla_boff=34+vidaOrla_fb*7;
+  var vidaOrla_bg=new ut;Ot.add(vidaOrla_bg);vidaOrla_dayGroups.push(vidaOrla_bg);
+  cbox(vidaOrla_bg,4.6,.7,1.6,cmat([0xf8fafc,0x2563eb,0xf59e0b,0x22c55e,0xdc2626][vidaOrla_fb],0x334155,{rough:.6}),0,.35,0,0,false);
+  cbox(vidaOrla_bg,1.3,.8,1.2,cmat(0xffffff,0x64748b),-1.4,.95,0,0,false);
+  var vidaOrla_fisher=vidaOrla_person(vidaOrla_bg,peopleColors[vidaOrla_fb%peopleColors.length],.95,0xfacc15);
+  vidaOrla_fisher.position.set(1.2,.55,0);vidaOrla_fisher.rotation.y=Math.PI/2;
+  var vidaOrla_rod=ccyl(vidaOrla_bg,.025,.035,3.4,cmat(0x8a6d3b,0x3f2d1d),2.6,1.9,0,6);
+  vidaOrla_rod.rotation.z=-.85;
+  var vidaOrla_line=ccyl(vidaOrla_bg,.012,.012,2.6,cbasic(0xf8fafc,0x94a3b8,{opacity:.7}),4.05,.9,0,4);
+  vidaOrla_line.castShadow=false;
+  vidaOrla_fishing.push({g:vidaOrla_bg,x:vidaOrla_bx,off:vidaOrla_boff,ph:vidaOrla_fb*1.7,rod:vidaOrla_rod});}
+ /* remando: barcos a remo em raias no mar */
+ var vidaOrla_rowers=[];
+ for(var vidaOrla_rb=0;vidaOrla_rb<3;vidaOrla_rb++){
+  var vidaOrla_rg=new ut;Ot.add(vidaOrla_rg);vidaOrla_dayGroups.push(vidaOrla_rg);
+  cbox(vidaOrla_rg,4.2,.55,1.25,cmat(0x0ea5e9,0x075985,{rough:.6}),0,.3,0,0,false);
+  var vidaOrla_rower=vidaOrla_person(vidaOrla_rg,peopleColors[(vidaOrla_rb+2)%peopleColors.length],.92);
+  vidaOrla_rower.position.set(0,.5,0);vidaOrla_rower.rotation.y=-Math.PI/2;
+  var vidaOrla_oars=[];
+  [-1,1].forEach(function(vidaOrla_side){
+   var vidaOrla_oar=ccyl(vidaOrla_rg,.035,.05,2.5,cmat(0x8a6d3b,0x3f2d1d),0,.85,vidaOrla_side*1.35,6);
+   vidaOrla_oar.rotation.x=vidaOrla_side*1.15;vidaOrla_oars.push(vidaOrla_oar);});
+  vidaOrla_rowers.push({g:vidaOrla_rg,x:-80+vidaOrla_rb*75,off:24+vidaOrla_rb*6,
+   dir:vidaOrla_rb%2?1:-1,oars:vidaOrla_oars,ph:vidaOrla_rb*2.1});}
+ /* navegando: gente nos veleiros que já cruzam a orla */
+ praiaViva_sailors.forEach(function(vidaOrla_b,vidaOrla_i){
+  var vidaOrla_sailor=vidaOrla_person(vidaOrla_b.g,peopleColors[vidaOrla_i%peopleColors.length],.92,0xf8fafc);
+  vidaOrla_sailor.position.set(-1.5,.75,.3);vidaOrla_sailor.rotation.y=Math.PI/2;
+  var vidaOrla_mate=vidaOrla_person(vidaOrla_b.g,peopleColors[(vidaOrla_i+4)%peopleColors.length],.92);
+  vidaOrla_mate.position.set(1.4,.75,-.3);vidaOrla_mate.rotation.y=Math.PI/2;});
+ /* surfistas: remam para fora, pegam a onda e voltam */
+ var vidaOrla_surfers=[];
+ for(var vidaOrla_sf=0;vidaOrla_sf<5;vidaOrla_sf++){
+  var vidaOrla_sg=new ut;Ot.add(vidaOrla_sg);vidaOrla_dayGroups.push(vidaOrla_sg);
+  cbox(vidaOrla_sg,.55,.09,2.5,cmat(umbrellaColors[vidaOrla_sf%umbrellaColors.length],0x334155,{rough:.5}),0,.06,0,0,false);
+  var vidaOrla_surfer=vidaOrla_person(vidaOrla_sg,peopleColors[(vidaOrla_sf+1)%peopleColors.length],.95);
+  vidaOrla_surfer.position.set(0,.1,0);
+  vidaOrla_surfers.push({g:vidaOrla_sg,p:vidaOrla_surfer,x:-72+vidaOrla_sf*34,
+   ph:vidaOrla_sf*1.83});}
+ /* nadadores na arrebentação */
+ var vidaOrla_swimmers=[];
+ for(var vidaOrla_sw=0;vidaOrla_sw<7;vidaOrla_sw++){
+  var vidaOrla_wx=-88+vidaOrla_sw*27,vidaOrla_wg=new ut;Ot.add(vidaOrla_wg);
+  vidaOrla_dayGroups.push(vidaOrla_wg);
+  csph(vidaOrla_wg,.24,cmat(0xd9a066,0x5b3a24),0,.28,0);
+  var vidaOrla_armS=cbox(vidaOrla_wg,.14,.75,.14,cmat(0xd9a066,0x5b3a24),.34,.35,0,0,false);
+  vidaOrla_swimmers.push({g:vidaOrla_wg,x:vidaOrla_wx,off:5+(vidaOrla_sw%3)*2.4,
+   arm:vidaOrla_armS,ph:vidaOrla_sw*1.29});}
+ /* atendimento: garçom, balcão/caixa, cozinheiro e clientes */
+ var vidaOrla_waiters=[];
+ function vidaOrla_staffAt(vidaOrla_cx,vidaOrla_cz,vidaOrla_tables,vidaOrla_uniform){
+  var vidaOrla_waiter=vidaOrla_person(Ot,vidaOrla_uniform,.98,0xf8fafc);
+  vidaOrla_staffGroups.push(vidaOrla_waiter);
+  ccyl(vidaOrla_waiter,.34,.34,.05,cmat(0xcbd5e1,0x475569,{metal:.4,rough:.35}),.5,1.18,0,12);
+  csph(vidaOrla_waiter,.15,cmat(0xf59e0b,0x92400e),.5,1.3,0,1,.6,1);
+  vidaOrla_waiters.push({g:vidaOrla_waiter,cx:vidaOrla_cx,cz:vidaOrla_cz,
+   tables:vidaOrla_tables,ph:Math.random()*6});
+  var vidaOrla_cashier=vidaOrla_person(Ot,vidaOrla_uniform,.98);
+  vidaOrla_cashier.position.set(vidaOrla_cx-2.2,0,vidaOrla_cz-3.4);
+  vidaOrla_cashier.rotation.y=0;vidaOrla_staffGroups.push(vidaOrla_cashier);
+  var vidaOrla_cook=vidaOrla_person(Ot,0xf8fafc,.98,0xffffff);
+  vidaOrla_cook.position.set(vidaOrla_cx+2.6,0,vidaOrla_cz-3.4);
+  vidaOrla_cook.rotation.y=0;vidaOrla_staffGroups.push(vidaOrla_cook);
+  var vidaOrla_client=vidaOrla_person(Ot,cpick(peopleColors),.98);
+  vidaOrla_client.position.set(vidaOrla_cx-2.2,0,vidaOrla_cz-1.7);
+  vidaOrla_client.rotation.y=Math.PI;vidaOrla_staffGroups.push(vidaOrla_client);
+  vidaOrla_tables.forEach(function(vidaOrla_tx){
+   var vidaOrla_seated=vidaOrla_person(Ot,cpick(peopleColors),.95);
+   vidaOrla_seated.position.set(vidaOrla_tx+1.05,.02,vidaOrla_cz);
+   vidaOrla_seated.rotation.y=-Math.PI/2;vidaOrla_staffGroups.push(vidaOrla_seated);});}
+ [-52,-31,31,52].forEach(function(vidaOrla_lx,vidaOrla_li){
+  vidaOrla_staffAt(vidaOrla_lx,-.4,[vidaOrla_lx-5,vidaOrla_lx,vidaOrla_lx+5],
+   [0x1f2937,0xdc2626,0x7c2d12,0x166534][vidaOrla_li]);});
+ [-72,-36,36,72].forEach(function(vidaOrla_qx){
+  var vidaOrla_qz=shoreZ(vidaOrla_qx)-15.6;
+  vidaOrla_staffAt(vidaOrla_qx,vidaOrla_qz+4.6,
+   [vidaOrla_qx-4,vidaOrla_qx,vidaOrla_qx+4],0x0ea5e9);});
+ vidaOrla_anim.push(function(vidaOrla_t,vidaOrla_step){
+  var vidaOrla_min=window.__relogioRealMin;
+  var vidaOrla_day=vidaOrla_min==null||(vidaOrla_min>=330&&vidaOrla_min<1110);
+  var vidaOrla_open=vidaOrla_min==null||(vidaOrla_min>=420&&vidaOrla_min<1350);
+  vidaOrla_dayGroups.forEach(function(vidaOrla_g){vidaOrla_g.visible=vidaOrla_day});
+  vidaOrla_staffGroups.forEach(function(vidaOrla_g){vidaOrla_g.visible=vidaOrla_open});
+  if(!vidaOrla_day&&!vidaOrla_open)return;
+  vidaOrla_sunbathers.forEach(function(vidaOrla_b){
+   vidaOrla_b.g.position.y=(vidaOrla_b.lying?.28:.02)+
+    Math.sin(vidaOrla_t*.8+vidaOrla_b.ph)*.02;});
+  vidaOrla_fresco.forEach(function(vidaOrla_f){
+   var vidaOrla_k=Math.sin(vidaOrla_t*2.6+vidaOrla_f.ph);
+   vidaOrla_f.ball.position.set(vidaOrla_f.cx+vidaOrla_k*2.5,
+    1.25+Math.abs(Math.cos(vidaOrla_t*2.6+vidaOrla_f.ph))*.55,vidaOrla_f.cz);
+   vidaOrla_f.pair.forEach(function(vidaOrla_pp,vidaOrla_pi){
+    vidaOrla_pp.userData.vidaOrla_armR.rotation.z=
+     -.4+Math.sin(vidaOrla_t*2.6+vidaOrla_f.ph+(vidaOrla_pi?Math.PI:0))*.9;});});
+  var vidaOrla_vk=Math.sin(vidaOrla_t*1.9);
+  vidaOrla_volley.ball.position.set(vidaOrla_vk*2.1,
+   2.75+Math.abs(Math.cos(vidaOrla_t*1.9))*1.15,Math.sin(vidaOrla_t*.95)*1.8);
+  vidaOrla_volley.players.forEach(function(vidaOrla_pp,vidaOrla_pi){
+   vidaOrla_pp.position.y=Math.abs(Math.sin(vidaOrla_t*1.9+vidaOrla_pi*1.57))*.28;});
+  vidaOrla_kids.forEach(function(vidaOrla_kid){
+   vidaOrla_kid.g.position.y=Math.abs(Math.sin(vidaOrla_t*4.2+vidaOrla_kid.ph))*.22;
+   vidaOrla_kid.g.rotation.y+=Math.sin(vidaOrla_t*1.4+vidaOrla_kid.ph)*vidaOrla_step*.7;});
+  vidaOrla_vendors.forEach(function(vidaOrla_v){
+   vidaOrla_v.x+=vidaOrla_v.dir*1.35*vidaOrla_step;
+   if(vidaOrla_v.x>128)vidaOrla_v.dir=-1;
+   if(vidaOrla_v.x<-128)vidaOrla_v.dir=1;
+   vidaOrla_v.g.position.set(vidaOrla_v.x,
+    Math.abs(Math.sin(vidaOrla_t*6+vidaOrla_v.ph))*.05,
+    shoreZ(vidaOrla_v.x)-7.6);
+   vidaOrla_v.g.rotation.y=-Math.atan(shoreSlope(vidaOrla_v.x))+
+    (vidaOrla_v.dir>0?0:Math.PI);});
+  vidaOrla_fishing.forEach(function(vidaOrla_b){
+   vidaOrla_b.g.position.set(vidaOrla_b.x,
+    Math.sin(vidaOrla_t*.9+vidaOrla_b.ph)*.16,shoreZ(vidaOrla_b.x)+vidaOrla_b.off);
+   vidaOrla_b.g.rotation.y=-Math.atan(shoreSlope(vidaOrla_b.x));
+   vidaOrla_b.g.rotation.z=Math.sin(vidaOrla_t*.8+vidaOrla_b.ph)*.045;
+   vidaOrla_b.rod.rotation.z=-.85+Math.sin(vidaOrla_t*1.6+vidaOrla_b.ph)*.07;});
+  vidaOrla_rowers.forEach(function(vidaOrla_b){
+   vidaOrla_b.x+=vidaOrla_b.dir*2.1*vidaOrla_step;
+   if(vidaOrla_b.x>150)vidaOrla_b.dir=-1;
+   if(vidaOrla_b.x<-150)vidaOrla_b.dir=1;
+   vidaOrla_b.g.position.set(vidaOrla_b.x,
+    Math.sin(vidaOrla_t*1.3+vidaOrla_b.ph)*.14,shoreZ(vidaOrla_b.x)+vidaOrla_b.off);
+   vidaOrla_b.g.rotation.y=-Math.atan(shoreSlope(vidaOrla_b.x))+
+    (vidaOrla_b.dir>0?0:Math.PI);
+   vidaOrla_b.oars.forEach(function(vidaOrla_oar,vidaOrla_oi){
+    vidaOrla_oar.rotation.z=Math.sin(vidaOrla_t*2.2+vidaOrla_b.ph)*.4;});});
+  vidaOrla_surfers.forEach(function(vidaOrla_b){
+   var vidaOrla_cyc=(vidaOrla_t*.14+vidaOrla_b.ph)%1;
+   var vidaOrla_off=vidaOrla_cyc<.55?8+vidaOrla_cyc*26:22.3-(vidaOrla_cyc-.55)*36;
+   var vidaOrla_riding=vidaOrla_cyc>=.55;
+   vidaOrla_b.g.position.set(vidaOrla_b.x+Math.sin(vidaOrla_t*.5+vidaOrla_b.ph)*1.6,
+    .12+Math.sin(vidaOrla_t*2+vidaOrla_b.ph)*.12,shoreZ(vidaOrla_b.x)+vidaOrla_off);
+   vidaOrla_b.g.rotation.y=vidaOrla_riding?Math.PI:0;
+   vidaOrla_b.p.rotation.x=vidaOrla_riding?0:-Math.PI/2+.25;
+   vidaOrla_b.p.position.y=vidaOrla_riding?.1:.42;});
+  vidaOrla_swimmers.forEach(function(vidaOrla_b){
+   vidaOrla_b.g.position.set(vidaOrla_b.x+Math.sin(vidaOrla_t*.4+vidaOrla_b.ph)*2,
+    Math.sin(vidaOrla_t*1.8+vidaOrla_b.ph)*.16,shoreZ(vidaOrla_b.x)+vidaOrla_b.off);
+   vidaOrla_b.arm.rotation.z=Math.sin(vidaOrla_t*2.6+vidaOrla_b.ph)*1.1;});
+  if(vidaOrla_open)vidaOrla_waiters.forEach(function(vidaOrla_w){
+   var vidaOrla_seg=(vidaOrla_t*.16+vidaOrla_w.ph)%1;
+   var vidaOrla_idx=Math.floor(vidaOrla_seg*3)%3;
+   var vidaOrla_from=vidaOrla_w.tables[vidaOrla_idx];
+   var vidaOrla_to=vidaOrla_w.tables[(vidaOrla_idx+1)%3];
+   var vidaOrla_k=(vidaOrla_seg*3)%1;
+   var vidaOrla_smooth=vidaOrla_k<.35?0:vidaOrla_k>.8?1:(vidaOrla_k-.35)/.45;
+   var vidaOrla_wx=vidaOrla_from+(vidaOrla_to-vidaOrla_from)*vidaOrla_smooth;
+   vidaOrla_w.g.position.set(vidaOrla_wx,
+    vidaOrla_smooth>0&&vidaOrla_smooth<1?
+     Math.abs(Math.sin(vidaOrla_t*7+vidaOrla_w.ph))*.06:0,
+    vidaOrla_w.cz+1.55);
+   vidaOrla_w.g.rotation.y=vidaOrla_smooth>0&&vidaOrla_smooth<1?
+    (vidaOrla_to>vidaOrla_from?Math.PI/2:-Math.PI/2):Math.PI;});
+ });
+ praiaViva_anim.push(function(vidaOrla_t,vidaOrla_step){
+  vidaOrla_anim.forEach(function(vidaOrla_fn){vidaOrla_fn(vidaOrla_t,vidaOrla_step)});});
+ window.__vidaOrla={sunbathers:vidaOrla_sunbathers.length,
+  fresco:vidaOrla_fresco.length,kids:vidaOrla_kids.length,
+  vendors:vidaOrla_vendors.length,fishing:vidaOrla_fishing.length,
+  rowers:vidaOrla_rowers.length,surfers:vidaOrla_surfers.length,
+  swimmers:vidaOrla_swimmers.length,waiters:vidaOrla_waiters.length,
+  staff:vidaOrla_staffGroups.length};
+})();
  window.__praiaVivaAnim=function(praiaViva_t,praiaViva_step){
    praiaViva_anim.forEach(function(praiaViva_fn){praiaViva_fn(praiaViva_t,praiaViva_step)});
  };
@@ -5432,6 +5734,40 @@ var bemEstarFamilia_audience=null;
   Ut(.07,vt(2287265,1.8),-.15,1.78,-.36,bemEstarFamilia_g).castShadow=false;
   Ut(.07,vt(2287265,1.8),.15,1.78,-.36,bemEstarFamilia_g).castShadow=false;});
  bemEstarFamilia_audience.visible=false;
+ /* Equipe de manutenção do João Victor, trabalhando nos pontos certos */
+ var gestaoFamilia_maint=[];
+ [[1,8.4,1.6,"Manutenção","elevador · revisão e segurança",0xf59e0b],
+  [6,-6.2,-3.2,"Manutenção","motores · mecânica e estruturas",0x38bdf8],
+  [16,-8.2,-3.6,"Manutenção","estrutura predial · inspeção",0x4ade80]].forEach(function(gestaoFamilia_mw){
+  var gestaoFamilia_g=new ut;
+  gestaoFamilia_g.position.set(gestaoFamilia_mw[1],0,gestaoFamilia_mw[2]);
+  gh[gestaoFamilia_mw[0]].add(gestaoFamilia_g);
+  it(.42,.5,.85,gestaoFamilia_mw[5],0,1.02,0,gestaoFamilia_g,12);
+  Ut(.4,15265532,0,1.72,0,gestaoFamilia_g);
+  Ut(.44,0xfacc15,0,1.92,0,gestaoFamilia_g).scale.y=.45;
+  me(.62,.34,.42,0xdc2626,.62,.22,.25,gestaoFamilia_g);
+  var gestaoFamilia_tag=Jo(gestaoFamilia_mw[3],gestaoFamilia_mw[4],"#facc15");
+  gestaoFamilia_tag.scale.set(3.4,.85,1);gestaoFamilia_tag.position.set(0,2.75,0);
+  gestaoFamilia_g.add(gestaoFamilia_tag);
+  gestaoFamilia_maint.push(gestaoFamilia_g);});
+ window.__gestaoFamiliaManutencao=gestaoFamilia_maint;
+ /* Grade de janelinhas do Meet no telão (aparece em reunião via Meet) */
+ var gestaoFamilia_meetScreen=new ut;bemEstarFamilia_lobby.add(gestaoFamilia_meetScreen);
+ [["Natália",0xec4899],["Hobson",0xf5b544],["João Victor",0x38bdf8],
+  ["João Miguel",0x22c55e],["Isabela",0xa78bfa],["Gestores",0x60a5fa]].forEach(function(gestaoFamilia_w,gestaoFamilia_wi){
+  var gestaoFamilia_wx=4.35+(gestaoFamilia_wi%3)*2.25;
+  var gestaoFamilia_wy=2.62-Math.floor(gestaoFamilia_wi/3)*1.32;
+  me(2.05,1.18,.06,0x0b1e3a,gestaoFamilia_wx,gestaoFamilia_wy,-4.5,gestaoFamilia_meetScreen);
+  Ut(.3,gestaoFamilia_w[1],gestaoFamilia_wx,gestaoFamilia_wy+.12,-4.42,gestaoFamilia_meetScreen);
+  var gestaoFamilia_wtag=Jo(gestaoFamilia_w[0],"via Meet","#7dd3fc");
+  gestaoFamilia_wtag.scale.set(1.7,.42,1);
+  gestaoFamilia_wtag.position.set(gestaoFamilia_wx,gestaoFamilia_wy-.42,-4.4);
+  gestaoFamilia_meetScreen.add(gestaoFamilia_wtag);});
+ var gestaoFamilia_meetSign=Jo("REUNIÃO VIA MEET","cada um na sua mesa, janelinhas no telão","#7dd3fc");
+ gestaoFamilia_meetSign.scale.set(4.6,1.15,1);gestaoFamilia_meetSign.position.set(6.6,3.55,-4.2);
+ gestaoFamilia_meetScreen.add(gestaoFamilia_meetSign);
+ gestaoFamilia_meetScreen.visible=false;
+ window.__gestaoFamiliaMeetScreen=gestaoFamilia_meetScreen;
  /* Pratos na mesa central de cada restaurante vizinho e do quiosque */
  [[-52,5.6],[-31,5.6],[31,5.6],[52,5.6],[-36,38.4]].forEach(function(bemEstarFamilia_t){
   for(var bemEstarFamilia_k=0;bemEstarFamilia_k<5;bemEstarFamilia_k++){
@@ -5516,8 +5852,10 @@ function bemEstarFamilia_cobranca(bemEstarFamilia_target,bemEstarFamilia_floor){
    "/100: abaixo de 75 ninguém força entrada, combinado? Meta é consistência.";
  if(bemEstarFamilia_target.trades===0)
   return bemEstarFamilia_n+", nenhuma operação ainda: paciência também é resultado. Checklist em dia?";
- return bemEstarFamilia_n+", placar em "+ca(bemEstarFamilia_target.pnlR,2)+"R com "+
-  bemEstarFamilia_target.trades+" operações: mantém a regra, alvo A/B/C e stop por ATR.";}
+ return bemEstarFamilia_n+", indicadores: placar "+ca(bemEstarFamilia_target.pnlR,2)+
+  "R, "+bemEstarFamilia_target.trades+" operações, confluência "+
+  Math.round(bemEstarFamilia_target.score)+"/100. Meta: consistência demo; "+
+  "risco em % do capital, alvo A/B/C e stop por ATR. Assertividade no dashboard.";}
 function bemEstarFamilia_fiscalizacao(bemEstarFamilia_p,bemEstarFamilia_min){
  /* Autonomia total: ronda por todos os setores, ninguém preso no próprio andar. */
  var bemEstarFamilia_route=[10,9,14,13,12,11,7,4,2,6,3,5,15,1,16,8];
@@ -5561,31 +5899,101 @@ function bemEstarFamilia_work(bemEstarFamilia_p,bemEstarFamilia_variant,bemEstar
  var bemEstarFamilia_id=bemEstarFamilia_p.id;
  if(bemEstarFamilia_variant===1)
   return bemEstarFamilia_fiscalizacao(bemEstarFamilia_p,bemEstarFamilia_min);
+ if(bemEstarFamilia_variant===2){ /* daily com cada time, no setor do time */
+  var bemEstarFamilia_team={
+   natalia:[5,4.6,"daily com o time de gestão e contas","Pauta: contas, novos negócios, custos e folha de pessoal, ao lado da Isabela. Indicadores de cada colaborador na mesa."],
+   hobson:[3,-3.4,"daily com o time de sistemas","Pauta: repositórios, entregas e bloqueios dos sistemas. Indicador por dev: tarefa, teste e deploy."],
+   jvictor:[6,-4.2,"daily com o time de manutenção","Pauta: elevador, motores e estrutura predial. Indicador por subordinado: ordem de serviço, prazo e segurança."],
+   jmiguel:[3,4.4,"daily com o time de automações (devs remotos)","Líder técnico fiscalizando os devs remotamente: automações no ar, logs e próximos deploys."],
+   isabela:[5,-3.6,"daily com o time de RH e gestão","Pauta: novos colaboradores, entrevistas, treinamentos e saúde da equipe, junto com a Natália."]}[bemEstarFamilia_id];
+  if(gestaoFamilia_formato("daily-time")==="meet"){
+   var gestaoFamilia_msp=gestaoFamilia_deskSpot(bemEstarFamilia_p,
+    "entrando no Meet da daily do time");
+   gestaoFamilia_msp.meet=true;gestaoFamilia_msp.pauta=bemEstarFamilia_team[3];
+   return{doing:"em reunião via Meet · "+bemEstarFamilia_team[2],
+    motive:bemEstarFamilia_team[3]+
+     " Formato de hoje: via Meet, devs e time nas janelinhas de vídeo.",
+    spot:gestaoFamilia_msp};}
+  var gestaoFamilia_tsp=bemEstarFamilia_spot(bemEstarFamilia_team[0],
+   bemEstarFamilia_team[1],1.7,"chat",-Math.PI/2,"daily-time",
+   "indo à daily presencial do time dele(a)");
+  gestaoFamilia_tsp.pauta=bemEstarFamilia_team[3];
+  return{doing:bemEstarFamilia_team[2]+" presencial",
+   motive:bemEstarFamilia_team[3]+
+    " Formato de hoje: presencial, na sala/setor do time.",
+   spot:gestaoFamilia_tsp};}
+ if(bemEstarFamilia_variant===5){ /* reuniões de dupla/trio da diretoria */
+  var bemEstarFamilia_pair={
+   natalia:[15,2.5,"com a Isabela: custos e folha de pessoal","Natália sempre ao lado da Isabela: custos, folha de pessoal e colaboradores, indicador por indicador."],
+   isabela:[15,4.3,"com a Natália: custos e folha de pessoal","Controle gerencial e RH com a mãe: custos, folha e novos colaboradores em pauta."],
+   hobson:[15,-2,"com João Miguel e João Victor: novos projetos","Engenharia de software e civil na mesma mesa: sistemas, automação, robótica e estrutura casando."],
+   jvictor:[15,-3.9,"com Hobson e João Miguel: novos projetos","Mecânica e estruturas casando com automação e robótica nos projetos novos."],
+   jmiguel:[15,-.2,"com Hobson e João Victor: novos projetos","Líder técnico trazendo as automações para pensar os projetos novos junto com o pai e o irmão."]}[bemEstarFamilia_id];
+  return{doing:bemEstarFamilia_pair[2],motive:bemEstarFamilia_pair[3],
+   spot:bemEstarFamilia_spot(bemEstarFamilia_pair[0],bemEstarFamilia_pair[1],1.2,
+    "chat",Math.PI,"reuniao-diretoria","indo à reunião da diretoria")};}
+ /* Depois da fiscalização, cada um volta ao local de trabalho e indicadores */
  var bemEstarFamilia_desk={
-  natalia:[15,2.5,"na diretoria como CEO"],
-  hobson:[15,-2,"na diretoria como diretor CTO"],
-  jvictor:[6,2.5,"projetando estruturas e mecânica"],
-  jmiguel:[3,2.5,"desenvolvendo automações e sistemas"],
-  isabela:[5,2.5,"controle gerencial, RH e saúde"]}[bemEstarFamilia_id];
- return{doing:bemEstarFamilia_desk[2],
-  motive:"Cada um na sua função, todos acionistas: bem-estar também é trabalhar sem se trancar no escritório o dia todo.",
+  natalia:[15,2.5,"gestão das contas e novos negócios","De volta à diretoria: contas, novos negócios e indicadores de cada colaborador, sempre ao lado da Isabela nos custos e na folha."],
+  hobson:[15,-2,"analisando repositórios e desenhando projetos","De volta ao posto de CTO: repositórios dos sistemas, novos projetos, engenharia de software e engenharia civil."],
+  jvictor:[6,2.5,"supervisionando manutenção: elevador, motores e estrutura","De volta ao setor: subordinados da manutenção no elevador, nos motores e na estrutura predial, indicador por ordem de serviço."],
+  jmiguel:[3,2.5,"líder técnico: fiscalizando devs remotos e automações","De volta ao posto: devs remotos, automações no ar e indicadores de entrega de cada um."],
+  isabela:[5,2.5,"novos colaboradores, entrevistas e treinamentos","De volta ao RH/gestão: entrevistas, treinamentos, saúde e indicadores de cada colaborador, junto com a Natália."]}[bemEstarFamilia_id];
+ return{doing:bemEstarFamilia_desk[2],motive:bemEstarFamilia_desk[3],
   spot:bemEstarFamilia_spot(bemEstarFamilia_desk[0],bemEstarFamilia_desk[1],.55,
-   "type",Math.PI,"trabalho","indo para a mesa dele(a)")};}
-function bemEstarFamilia_meeting(bemEstarFamilia_p,bemEstarFamilia_i,bemEstarFamilia_min){
+   "type",Math.PI,"trabalho","voltando ao local de trabalho dele(a)")};}
+function gestaoFamilia_formato(gestaoFamilia_tipo){
+ /* Alterna Meet x presencial por dia e tipo de reunião.
+    Teste manual: ?formato=meet ou ?formato=presencial */
+ try{var gestaoFamilia_q=new URLSearchParams(location.search).get("formato");
+  if(gestaoFamilia_q==="meet"||gestaoFamilia_q==="presencial")return gestaoFamilia_q;}catch(e){}
+ if(window.__gestaoFamiliaFormato)return window.__gestaoFamiliaFormato;
+ var gestaoFamilia_day=Math.floor(Date.now()/86400000);
+ var gestaoFamilia_off={"daily-familia":0,"daily-time":1,"gestores":2,"resultados":1}[gestaoFamilia_tipo]||0;
+ return (gestaoFamilia_day+gestaoFamilia_off)%2===0?"presencial":"meet";}
+function gestaoFamilia_deskSpot(gestaoFamilia_p,gestaoFamilia_going){
+ var gestaoFamilia_desk={natalia:[15,2.5],hobson:[15,-2],jvictor:[6,2.5],
+  jmiguel:[3,2.5],isabela:[5,2.5]}[gestaoFamilia_p.id];
+ return bemEstarFamilia_spot(gestaoFamilia_desk[0],gestaoFamilia_desk[1],.55,
+  "type",Math.PI,"reuniao-meet",gestaoFamilia_going);}
+function bemEstarFamilia_meeting(bemEstarFamilia_p,bemEstarFamilia_i,bemEstarFamilia_min,bemEstarFamilia_tipo){
  var bemEstarFamilia_presenter=Math.floor(bemEstarFamilia_min/20)%5;
- if(bemEstarFamilia_i===bemEstarFamilia_presenter)
-  return{doing:"apresentando resultados no térreo",
-   motive:"Reunião com os colaboradores no auditório do térreo: placar demo, assertividade e próximos passos no telão.",
-   spot:bemEstarFamilia_spot(1,5.5,-2.3,"present",0,"reuniao",
-    "indo apresentar resultados no térreo")};
+ var bemEstarFamilia_pautas={
+  "daily-familia":"Daily só da família/diretoria: contas e novos negócios (Natália), repositórios e projetos (Hobson), manutenção (João Victor), automações e devs (João Miguel), RH e folha (Isabela).",
+  "gestores":"Reunião com os gestores de cada time: resultado obtido, indicadores por colaborador e desenvolvimento de toda a empresa no telão.",
+  "resultados":"Reunião com os colaboradores no auditório: placar demo, assertividade, meta e risco no telão."};
+ var bemEstarFamilia_tipo2=bemEstarFamilia_tipo||"resultados";
+ var bemEstarFamilia_rotulo=bemEstarFamilia_tipo2==="daily-familia"?"daily da diretoria (só família)":
+  bemEstarFamilia_tipo2==="gestores"?"reunião de gestores: resultados da empresa":
+  "reunião de resultados no térreo";
+ if(gestaoFamilia_formato(bemEstarFamilia_tipo2)==="meet"){
+  var bemEstarFamilia_msp=gestaoFamilia_deskSpot(bemEstarFamilia_p,
+   "entrando no Meet da mesa dele(a)");
+  bemEstarFamilia_msp.meet=true;
+  bemEstarFamilia_msp.familyOnly=bemEstarFamilia_tipo2==="daily-familia";
+  if(bemEstarFamilia_i===bemEstarFamilia_presenter)
+   bemEstarFamilia_msp.pauta=bemEstarFamilia_pautas[bemEstarFamilia_tipo2];
+  return{doing:"em reunião via Meet · "+bemEstarFamilia_rotulo,
+   motive:bemEstarFamilia_pautas[bemEstarFamilia_tipo2]+
+    " Formato de hoje: via Meet, cada um na sua mesa, janelinhas de vídeo no telão/monitor.",
+   spot:bemEstarFamilia_msp};}
+ bemEstarFamilia_rotulo+=" presencial";
+ if(bemEstarFamilia_i===bemEstarFamilia_presenter){
+  var bemEstarFamilia_sp=bemEstarFamilia_spot(1,5.5,-2.3,"present",0,"reuniao",
+   "indo apresentar na "+bemEstarFamilia_rotulo);
+  bemEstarFamilia_sp.pauta=bemEstarFamilia_pautas[bemEstarFamilia_tipo2];
+  bemEstarFamilia_sp.familyOnly=bemEstarFamilia_tipo2==="daily-familia";
+  return{doing:"apresentando na "+bemEstarFamilia_rotulo,
+   motive:bemEstarFamilia_pautas[bemEstarFamilia_tipo2],spot:bemEstarFamilia_sp};}
  var bemEstarFamilia_seats=[[4.1,.4],[5.55,.4],[7,.4],[8.45,.4]];
  var bemEstarFamilia_si=bemEstarFamilia_i<bemEstarFamilia_presenter?
   bemEstarFamilia_i:bemEstarFamilia_i-1;
- return{doing:"em reunião de resultados no térreo",
-  motive:"Família e colaboradores juntos no auditório: resultado se apresenta olhando no olho, com o telão do dashboard atrás.",
-  spot:bemEstarFamilia_spot(1,bemEstarFamilia_seats[bemEstarFamilia_si][0],
-   bemEstarFamilia_seats[bemEstarFamilia_si][1],"sofa",Math.PI,"reuniao",
-   "indo à reunião no térreo")};}
+ var bemEstarFamilia_sp2=bemEstarFamilia_spot(1,bemEstarFamilia_seats[bemEstarFamilia_si][0],
+  bemEstarFamilia_seats[bemEstarFamilia_si][1],"sofa",Math.PI,"reuniao",
+  "indo à "+bemEstarFamilia_rotulo);
+ bemEstarFamilia_sp2.familyOnly=bemEstarFamilia_tipo2==="daily-familia";
+ return{doing:"na "+bemEstarFamilia_rotulo,
+  motive:bemEstarFamilia_pautas[bemEstarFamilia_tipo2],spot:bemEstarFamilia_sp2};}
 function bemEstarFamilia_plan(bemEstarFamilia_p,bemEstarFamilia_i,bemEstarFamilia_min){
  var bemEstarFamilia_m=bemEstarFamilia_min;
  var bemEstarFamilia_block=Math.floor(bemEstarFamilia_m/15);
@@ -5646,36 +6054,45 @@ function bemEstarFamilia_plan(bemEstarFamilia_p,bemEstarFamilia_i,bemEstarFamili
    spot:bemEstarFamilia_spot(16,-4+bemEstarFamilia_i*2,2.9,"sleep",Math.PI,
     "descanso","indo descansar no terraço")};
  if(bemEstarFamilia_m<450)return bemEstarFamilia_sport();
- if(bemEstarFamilia_m<540){ /* café da manhã no quiosque + chegada */
+ if(bemEstarFamilia_m<480){ /* café da manhã no quiosque + chegada */
   if(bemEstarFamilia_i%2===0)
    return{doing:"tomando café no quiosque da Beira Mar",
     motive:"Começo de dia sem pressa: café no quiosque olhando o mar, depois cada um para a sua função.",
     spot:bemEstarFamilia_seat(-36,38.4,bemEstarFamilia_i,1.35,"eat",
      "indo tomar café no quiosque")};
   return bemEstarFamilia_work(bemEstarFamilia_p,0,bemEstarFamilia_m);}
- if(bemEstarFamilia_m<630)
-  return bemEstarFamilia_work(bemEstarFamilia_p,bemEstarFamilia_block%2,bemEstarFamilia_m);
- if(bemEstarFamilia_m<675)
-  return bemEstarFamilia_meeting(bemEstarFamilia_p,bemEstarFamilia_i,bemEstarFamilia_m);
- if(bemEstarFamilia_m<720)
-  return bemEstarFamilia_work(bemEstarFamilia_p,(bemEstarFamilia_block+1)%2,bemEstarFamilia_m);
+ if(bemEstarFamilia_m<510) /* 08:00 daily só da família/diretoria */
+  return bemEstarFamilia_meeting(bemEstarFamilia_p,bemEstarFamilia_i,bemEstarFamilia_m,"daily-familia");
+ if(bemEstarFamilia_m<570) /* volta ao local de trabalho e indicadores */
+  return bemEstarFamilia_work(bemEstarFamilia_p,0,bemEstarFamilia_m);
+ if(bemEstarFamilia_m<615) /* fiscalização pelos setores */
+  return bemEstarFamilia_work(bemEstarFamilia_p,1,bemEstarFamilia_m);
+ if(bemEstarFamilia_m<660) /* dupla/trio da diretoria */
+  return bemEstarFamilia_work(bemEstarFamilia_p,5,bemEstarFamilia_m);
+ if(bemEstarFamilia_m<720) /* daily com cada time */
+  return bemEstarFamilia_work(bemEstarFamilia_p,2,bemEstarFamilia_m);
  if(bemEstarFamilia_m<810)return bemEstarFamilia_meal(false);
- if(bemEstarFamilia_m<900)
-  return bemEstarFamilia_work(bemEstarFamilia_p,bemEstarFamilia_block%2,bemEstarFamilia_m);
+ if(bemEstarFamilia_m<855) /* fiscalização da tarde */
+  return bemEstarFamilia_work(bemEstarFamilia_p,1,bemEstarFamilia_m);
+ if(bemEstarFamilia_m<900) /* volta ao posto e indicadores */
+  return bemEstarFamilia_work(bemEstarFamilia_p,0,bemEstarFamilia_m);
  if(bemEstarFamilia_m<960)return bemEstarFamilia_beach();
  if(bemEstarFamilia_m<1020)return bemEstarFamilia_sport();
- if(bemEstarFamilia_m<1050)
-  return bemEstarFamilia_meeting(bemEstarFamilia_p,bemEstarFamilia_i,bemEstarFamilia_m);
- if(bemEstarFamilia_m<1080)return bemEstarFamilia_terrace();
+ if(bemEstarFamilia_m<1065) /* 17:00 gestores de cada time, telão */
+  return bemEstarFamilia_meeting(bemEstarFamilia_p,bemEstarFamilia_i,bemEstarFamilia_m,"gestores");
+ if(bemEstarFamilia_m<1080) /* fechamento no posto */
+  return bemEstarFamilia_work(bemEstarFamilia_p,0,bemEstarFamilia_m);
  if(bemEstarFamilia_m<1170)return bemEstarFamilia_meal(true);
  return bemEstarFamilia_terrace();}
 function bemEstarFamilia_applyAll(bemEstarFamilia_force){
  if(zt)return;
  var bemEstarFamilia_min=bemEstarFamilia_nowMin();
- var bemEstarFamilia_anyMeeting=false;
+ var bemEstarFamilia_anyMeeting=false,bemEstarFamilia_anyMeet=false;
  bemEstarFamilia_roster().forEach(function(bemEstarFamilia_p,bemEstarFamilia_i){
   var bemEstarFamilia_plano=bemEstarFamilia_plan(bemEstarFamilia_p,bemEstarFamilia_i,bemEstarFamilia_min);
-  if(bemEstarFamilia_plano.spot.kind==="reuniao")bemEstarFamilia_anyMeeting=true;
+  if(bemEstarFamilia_plano.spot.meet)bemEstarFamilia_anyMeet=true;
+  if(bemEstarFamilia_plano.spot.kind==="reuniao"&&
+     !bemEstarFamilia_plano.spot.familyOnly)bemEstarFamilia_anyMeeting=true;
   var bemEstarFamilia_key=bemEstarFamilia_plano.doing+"|"+bemEstarFamilia_plano.spot.floor+
    "|"+Math.round(bemEstarFamilia_plano.spot.x*10)+"|"+Math.round(bemEstarFamilia_plano.spot.z*10);
   bemEstarFamilia_p.doing=bemEstarFamilia_plano.doing;
@@ -5689,6 +6106,8 @@ function bemEstarFamilia_applyAll(bemEstarFamilia_force){
    Xs(bemEstarFamilia_p);}});
  if(bemEstarFamilia_audience)
   bemEstarFamilia_audience.visible=bemEstarFamilia_anyMeeting;
+ if(window.__gestaoFamiliaMeetScreen)
+  window.__gestaoFamiliaMeetScreen.visible=bemEstarFamilia_anyMeet;
  if(Un!==null&&rs&&bemEstarFamilia_roster().includes(rs))Ys(Un);}
 function bemEstarFamilia_frame(bemEstarFamilia_p,bemEstarFamilia_time,bemEstarFamilia_dt){
  var bemEstarFamilia_spot=bemEstarFamilia_p.bemEstarFamilia_spot;
@@ -5704,6 +6123,13 @@ function bemEstarFamilia_frame(bemEstarFamilia_p,bemEstarFamilia_time,bemEstarFa
    text:bemEstarFamilia_spot.cobranca});
   kt(bemEstarFamilia_p,"Fiscalização: "+bemEstarFamilia_p.doing,
    "Cobrou "+bemEstarFamilia_spot.targetName+": "+bemEstarFamilia_spot.cobranca);}
+ if(bemEstarFamilia_spot.pauta&&
+    bemEstarFamilia_p.bemEstarFamilia_pautaKey!==bemEstarFamilia_p.bemEstarFamilia_key){
+  bemEstarFamilia_p.bemEstarFamilia_pautaKey=bemEstarFamilia_p.bemEstarFamilia_key;
+  window.__fiscalizacaoBubbles=window.__fiscalizacaoBubbles||[];
+  window.__fiscalizacaoBubbles.push({name:bemEstarFamilia_p.name,
+   text:bemEstarFamilia_spot.pauta});
+  kt(bemEstarFamilia_p,"Pauta: "+bemEstarFamilia_p.doing,bemEstarFamilia_spot.pauta);}
  var bemEstarFamilia_kind=bemEstarFamilia_spot.kind;
  if(bemEstarFamilia_kind!=="run"&&bemEstarFamilia_kind!=="bike"&&
     bemEstarFamilia_kind!=="stroll")return;
@@ -5726,7 +6152,11 @@ window.__bemEstarFamilia={
   return bemEstarFamilia_roster().map(function(bemEstarFamilia_p,bemEstarFamilia_i){
    var bemEstarFamilia_plano=bemEstarFamilia_plan(bemEstarFamilia_p,bemEstarFamilia_i,bemEstarFamilia_min);
    return{name:bemEstarFamilia_p.name,doing:bemEstarFamilia_p.doing,
-    planned:bemEstarFamilia_plano.doing,floor:bemEstarFamilia_p.floor,
+    planned:bemEstarFamilia_plano.doing,motive:bemEstarFamilia_plano.motive,
+    pauta:bemEstarFamilia_plano.spot.pauta||null,
+    formato:bemEstarFamilia_plano.spot.meet?"meet":
+     /presencial/.test(bemEstarFamilia_plano.doing)?"presencial":null,
+    floor:bemEstarFamilia_p.floor,
     state:bemEstarFamilia_p.state,pose:bemEstarFamilia_p.pose,
     x:Math.round(bemEstarFamilia_p.pos3.x*10)/10,
     z:Math.round(bemEstarFamilia_p.pos3.z*10)/10};});},
@@ -5802,7 +6232,7 @@ function lifeState(b){var m=clockMin();if(killed())return["off","parado pelo kil
   var bemEstarFamilia_tag=tagText(b.name);
   var bemEstarFamilia_act=bemEstarFamilia_tag.indexOf("·")>=0?
    bemEstarFamilia_tag.split("·").slice(1).join("·").trim():"";
-  if(bemEstarFamilia_act)return[/fiscalizando|reunião|apresentando|diretoria|projetando|desenvolvendo|controle gerencial/i.test(bemEstarFamilia_act)?"work":/almoçando|jantando|café|praia|sol|banho|correndo|pedalando|treinando|caminhando|terraço|descansando|sinuca|piscina/i.test(bemEstarFamilia_act)?"pause":"work",
+  if(bemEstarFamilia_act)return[/fiscalizando|reunião|daily|apresentando|diretoria|projetando|desenvolvendo|controle gerencial|gestão|analisando|supervisionando|líder técnico|entrevistas|com a Isabela|com a Natália|com João|com Hobson/i.test(bemEstarFamilia_act)?"work":/almoçando|jantando|café|praia|sol|banho|correndo|pedalando|treinando|caminhando|terraço|descansando|sinuca|piscina/i.test(bemEstarFamilia_act)?"pause":"work",
    "bem-estar da família · "+bemEstarFamilia_act];}
  if(b.name==="Gael"){var gaelTag=tagText(b.name);return/terraço|dormindo/i.test(gaelTag)?["pause","pausa supervisionada · "+b.likes]:["work","treinamento supervisionado no simulador, sem operar"];}
  if(m<b.start||m>=b.end)return["off","fora do expediente · dormindo no lounge"];
@@ -5845,18 +6275,75 @@ setInterval(function(){
 function pick(a){return a[Math.floor(Math.random()*a.length)]}
 function startEncounter(){
  if(killed()||encounter)return;
- var idle=ROSTER.filter(function(b){var st=lifeState(b);return st[0]==="social"||st[0]==="pause"});
- if(idle.length<2)return;
- var a=pick(idle),others=idle.filter(function(b){return b!==a});if(!others.length)return;
- var b=pick(others);encounter={a:a,b:b,step:0};
- showBubble(a.name,"Oi, "+b.name+"! Te procurei no terraço.");
- setTimeout(function(){if(!encounter)return;
-  if(isWorking(a.name)||isWorking(b.name)){endEncounter(true);return}
-  showBubble(b.name,pick(b.lines))},2200);
- setTimeout(function(){if(!encounter)return;
-  if(isWorking(a.name)||isWorking(b.name)){endEncounter(true);return}
-  showBubble(a.name,pick(a.lines))},4400);
- setTimeout(function(){endEncounter(false)},6800);
+ var vidaConversa_min=clockMin();
+ var vidaConversa_present=function(vidaConversa_name){
+  var vidaConversa_tag=tagFor(vidaConversa_name);
+  return vidaConversa_tag&&vidaConversa_tag.style.display!=="none"};
+ var vidaConversa_busy=function(vidaConversa_name){
+  return /operando|comprado|vendido/i.test(tagText(vidaConversa_name))};
+ /* roteiros com ida e volta, por setor, hora e fluxo real do time */
+ var vidaConversa_scripts=[
+  {when:vidaConversa_min<570,lines:[["Pegasus","Tô com sono ainda. Café primeiro, checklist depois."],
+   ["Vera","Eu pego dois cafés. Varredura eu já deixei pronta."],
+   ["Pegasus","Valeu, Vera. Aí eu reviso o plano do WIN com calma."]]},
+  {when:vidaConversa_min>=660&&vidaConversa_min<780,lines:[["Bento","Que fome. Vou almoçar já já, quem vem?"],
+   ["Lia","Eu vou. Quiosque ou McDonald's hoje?"],
+   ["Bento","Quiosque, peixe e água de coco. Depois volto para o calendário."],
+   ["Nina","Vão tranquilos, eu vigio as notícias no almoço de vocês."]]},
+  {when:vidaConversa_min>=840&&vidaConversa_min<1020,lines:[["Otto","Que sede. Treino curto no terraço e já volto."],
+   ["Theo","Leva água, Otto. Na volta confere o espelho da Mesa B comigo?"],
+   ["Otto","Confiro. Espelho sem atraso, como você gosta."]]},
+  {when:true,lines:[["Nina","Calendário limpo por enquanto, sem evento forte para WIN e WDO."],
+   ["Pegasus","Boa. Se sair notícia forte, pausa por ativo e me avisa."],
+   ["Nina","Aviso na hora, e registro o motivo para a Rê."]]},
+  {when:true,lines:[["Vera","Confluência fraca no scanner. Não vira entrada."],
+   ["Dora","Isso aí. Consistência é chata, e é o ponto."],
+   ["Vera","Vou esperar o próximo ciclo e varrer de novo."]]},
+  {when:true,lines:[["Léo","Replay de ontem rodou: canal de abertura só no fechamento do corpo."],
+   ["Rafa","E o placar por setup, separou do resto?"],
+   ["Léo","Separei. Amostra pequena ainda, não prova nada."]]},
+  {when:true,lines:[["Gael","Stop respeitado no simulador hoje, sem inventar."],
+   ["Dora","É assim que se prova, Gael. Um dia de cada vez."],
+   ["Gael","Pausa no terraço e volto ao treino supervisionado."]]},
+  {when:vidaConversa_min>=1020,lines:[["Rafa","Plantão fechando: espelhos conferidos e tudo registrado."],
+   ["Rê","Recebido, Rafa. Feed em dia, passagem de plantão feita."],
+   ["Rafa","Amanhã cubro a folga de quem precisar."]]},
+  {when:true,lines:[["João Miguel","Pai, revisei as automações dos devs. Deploy só com teste verde."],
+   ["Hobson","Boa, líder técnico. Depois chama o João Victor e pensamos o projeto novo."],
+   ["João Miguel","Chamo. A mecânica dele casa com a nossa automação."]]},
+  {when:true,lines:[["Natália","Isabela, fechamos a folha e os custos antes da daily?"],
+   ["Isabela","Fechamos, mãe. Entrevistas de amanhã também já estão marcadas."],
+   ["Natália","Perfeito. Gestão e pessoas na mesma conversa."]]},
+  {when:true,lines:[["João Victor","Manutenção do elevador conferida, motores e estrutura em ordem."],
+   ["Hobson","Ótimo. Traz isso para a reunião com os gestores."],
+   ["João Victor","Trago, com prazo e cálculo de cada frente."]]},
+  {when:vidaConversa_min>=900&&vidaConversa_min<1080,lines:[["Isabela","Pausa de verdade agora: praia, sol e banho de mar."],
+   ["Natália","Bem-estar vale para a diretoria também. Eu vou junto."],
+   ["Hobson","Depois da reunião, todo mundo para a areia."]]},
+  {when:true,lines:[["Camila","Jorge, chegou visita para a Natália. Já avisei ela."],
+   ["Jorge","Portaria conferida, Camila. Identificação feita, pode subir."],
+   ["Camila","Obrigada. Na pausa eu desço para ver o mar."]]},
+  {when:true,lines:[["Olga","Mercado lateral hoje. Observar também é trabalhar."],
+   ["Fefa","Dry-run rodando quietinho aqui. Um mergulho e volto aos logs."],
+   ["Olga","Volta com calma, sem pressa e sem teimosia."]]}];
+ var vidaConversa_pool=vidaConversa_scripts.filter(function(vidaConversa_sc){
+  return vidaConversa_sc.when&&vidaConversa_sc.lines.every(function(vidaConversa_l){
+   return vidaConversa_present(vidaConversa_l[0])&&!vidaConversa_busy(vidaConversa_l[0])})});
+ if(!vidaConversa_pool.length)return;
+ var vidaConversa_sc=pick(vidaConversa_pool);
+ if(window.__vidaConversaLast===vidaConversa_sc&&vidaConversa_pool.length>1)
+  vidaConversa_sc=pick(vidaConversa_pool);
+ window.__vidaConversaLast=vidaConversa_sc;
+ encounter={a:byName[vidaConversa_sc.lines[0][0]],
+  b:byName[vidaConversa_sc.lines[1][0]],step:0};
+ vidaConversa_sc.lines.forEach(function(vidaConversa_l,vidaConversa_i){
+  setTimeout(function(){
+   if(!encounter)return;
+   if(vidaConversa_busy(vidaConversa_l[0])){endEncounter(true);return}
+   showBubble(vidaConversa_l[0],vidaConversa_l[1]);
+   if(vidaConversa_i===vidaConversa_sc.lines.length-1)
+    setTimeout(function(){encounter=null},2400);
+  },vidaConversa_i*2600);});
 }
 function endEncounter(interrupted){
  if(!encounter)return;var a=encounter.a,b=encounter.b;encounter=null;
@@ -5890,8 +6377,15 @@ function augment(){
  if(sheet&&sheet.textContent&&!sheet.querySelector(".life-info")){
   var found=ROSTER.filter(function(b){return sheet.textContent.indexOf(b.name)>=0})[0];
   if(found){var st=lifeState(found),d=document.createElement("div");d.className="life-info";
+   var gestaoFamilia_ind={"Natália":"contas, novos negócios, custos e folha de pessoal (com a Isabela)",
+    "Hobson":"repositórios, novos projetos, engenharia de software e civil",
+    "João Victor":"manutenção: elevador, motores, estrutura predial e ordens de serviço",
+    "João Miguel":"devs remotos, automações no ar e entregas do time",
+    "Isabela":"novos colaboradores, entrevistas, treinamentos, RH e saúde"}[found.name]||
+    "placar demo (R), operações, assertividade, meta de consistência e risco em % do capital";
    d.innerHTML="<b>Expediente:</b> "+found.shift+" · pausa "+found.lunch+" · folga "+found.off+
-   "<br><b>Agora:</b> "+st[1]+"<br><b>Jeito:</b> "+found.trait+" · gosta de "+found.likes;
+   "<br><b>Agora:</b> "+st[1]+"<br><b>Indicadores que acompanha:</b> "+gestaoFamilia_ind+
+   "<br><b>Jeito:</b> "+found.trait+" · gosta de "+found.likes;
    sheet.appendChild(d)}}
  document.querySelectorAll(".train-card").forEach(function(card){
   if(card.querySelector(".life-info"))return;
@@ -5903,6 +6397,32 @@ function augment(){
 new MutationObserver(function(){augment()}).observe(document.body,{childList:true,subtree:true});
 renderLife();augment();
 setInterval(renderLife,5000);
+/* Janelinhas de vídeo do Meet no monitor do cenário */
+var gestaoFamilia_meetPanel=document.createElement("div");
+gestaoFamilia_meetPanel.id="meetPanel";
+gestaoFamilia_meetPanel.setAttribute("aria-label","Reunião via Meet");
+gestaoFamilia_meetPanel.style.cssText="position:absolute;right:10px;top:118px;z-index:30;"+
+ "display:none;background:rgba(7,22,51,.92);border:1px solid #38bdf8;border-radius:14px;"+
+ "padding:8px;color:#e2e8f0;font:600 11px system-ui;width:min(230px,52vw);box-shadow:0 8px 24px rgba(0,0,0,.35)";
+gestaoFamilia_meetPanel.innerHTML='<div style="color:#7dd3fc;margin-bottom:6px">📹 Reunião via Meet</div>'+
+ '<div style="display:grid;grid-template-columns:1fr 1fr;gap:5px">'+
+ ["Natália","Hobson","João Victor","João Miguel","Isabela","Gestores"].map(function(gestaoFamilia_n){
+  return '<div class="meet-win" style="background:#0b1e3a;border:1px solid #1e3a5f;border-radius:9px;padding:7px 6px;text-align:center">'+
+   '<div style="font-size:17px">👤</div>'+gestaoFamilia_n+'</div>'}).join("")+'</div>';
+if(stage)stage.appendChild(gestaoFamilia_meetPanel);
+setInterval(function(){
+ var gestaoFamilia_on=false;
+ try{gestaoFamilia_on=window.__bemEstarFamilia.agenda().some(function(gestaoFamilia_a){
+  return gestaoFamilia_a.formato==="meet";});}catch(e){}
+ if(!gestaoFamilia_on)document.querySelectorAll("#labels .tag").forEach(function(gestaoFamilia_t){
+  if(/via Meet/.test(gestaoFamilia_t.textContent))gestaoFamilia_on=true;});
+ gestaoFamilia_meetPanel.style.display=gestaoFamilia_on?"block":"none";
+ if(gestaoFamilia_on){
+  var gestaoFamilia_wins=gestaoFamilia_meetPanel.querySelectorAll(".meet-win");
+  var gestaoFamilia_speaker=Math.floor(Date.now()/4000)%gestaoFamilia_wins.length;
+  gestaoFamilia_wins.forEach(function(gestaoFamilia_w,gestaoFamilia_i){
+   gestaoFamilia_w.style.borderColor=gestaoFamilia_i===gestaoFamilia_speaker?"#4ade80":"#1e3a5f";});}
+},900);
 window.__predioLife={roster:ROSTER,lifeState:lifeState,isWorking:isWorking,startEncounter:startEncounter,
  get encounter(){return encounter}};
 })();
