@@ -189,7 +189,7 @@ padding:.08rem .5rem;font-size:.7rem;font-weight:900}
   </section>
   <section class="panel" aria-label="Família, sócios e acionistas">
     <h2>Família no prédio — sócios e acionistas</h2>
-    <p class="sub">Sede na Beira Mar, em Fortaleza/CE, como nas fotos: baía curva de mar turquesa, espigão, jangadas, areia com guarda-sóis e quiosques, calçadão com coqueiros, Avenida Beira Mar curva com carros e ônibus, parede de prédios e avião no céu. Botão Dia/Noite no canto do cenário. Tráfego e cenário simulados em tempo real, não é dado real de trânsito.</p>
+    <p class="sub">Sede na Beira Mar, em Fortaleza/CE, como nas fotos: baía curva de mar turquesa, espigão, jangadas, areia com guarda-sóis e quiosques, calçadão com coqueiros, Avenida Beira Mar curva com carros e ônibus, parede de prédios, avião e helicóptero no céu, navio ao fundo, vizinhos McDonald's, Burger King, steakhouse e Carneiro do Ordones, guardas de trânsito, corredores e quiosques vivos. Nas folgas os bots descem para a praia pegar sol e tomar banho de mar. Na portaria, Camila recepcionista e Jorge segurança. Botão Dia/Noite no canto do cenário. Tráfego e cenário simulados em tempo real, não é dado real de trânsito.</p>
     <div class="train-grid">
       <article class="train-card"><h3>Natália</h3><span class="phase">Esposa e sócia CEO</span><p>15º andar, Diretoria, junto com Hobson, diretor CTO.</p></article>
       <article class="train-card"><h3>Hobson</h3><span class="phase">Fundador e diretor CTO</span><p>15º andar, Diretoria e kill switch do prédio.</p></article>
@@ -237,6 +237,13 @@ var ASSETS={
 };
 function rng(seed){var x=seed>>>0;return function(){x=(x*1664525+1013904223)>>>0;return x/4294967296}}
 var feeds={},listeners=[],tickSeq=0,source="SIMULADO — aguardando feed MT5",realAt=0;
+/* Backend local (contrato 2026-12-21): base fixa em loopback, somente leitura.
+   O prédio NÃO guarda token e NUNCA chama POST /api/control. */
+var predio_backendBase="http://127.0.0.1:8765",predio_backendConnected=false,
+ predio_backendKillSwitch=null,predio_backendBots=[],predio_backendDecisions=[],
+ predio_backendStaleSeconds=null,predio_backendSourceRaw=null,
+ predio_backendServerTime=null,predio_backendLastOkAt=0,predio_polling=false,
+ predio_eventsSource=null;
 Object.keys(ASSETS).forEach(function(k,idx){
  var a=ASSETS[k],r=rng(12345+idx*777),price=a.base,candles=[],t=Date.now()-36*5*60000;
  for(var i=0;i<36;i++){var o=price,c=o+(r()-.48)*a.vol*2;c=Math.round(c/a.step)*a.step;
@@ -248,7 +255,8 @@ function timeStr(ts){var d=new Date(ts);return [d.getHours(),d.getMinutes(),d.ge
 function emit(){listeners.forEach(function(fn){try{fn(tickSeq)}catch(e){}})}
 function tick(){
  tickSeq++;
- if(Date.now()-realAt>6000)source="SIMULADO — aguardando feed MT5";
+ if(predio_backendConnected&&Date.now()-realAt>15000){predio_backendConnected=false;
+  source="SIMULADO — aguardando feed MT5"}
  if(source.indexOf("SIMULADO")===0){
   Object.keys(feeds).forEach(function(k){var f=feeds[k],a=ASSETS[k],last=f.candles[f.candles.length-1];
    var move=(f.rand()-.49)*a.vol*.55;last.c=Math.round((last.c+move)/a.step)*a.step;
@@ -260,19 +268,158 @@ function tick(){
  emit();
 }
 setInterval(tick,700);
-/* Ponte MT5 local (opcional): se o servidor da ponte estiver rodando, o
-   mesmo formato JSON substitui a simulação e o selo muda. Falha = silêncio. */
-function pollBridge(){
- if(!window.fetch)return;
- fetch("http://127.0.0.1:8765/feed.json",{cache:"no-store"}).then(function(r){if(!r.ok)throw 0;return r.json()})
- .then(function(data){
-  if(!data||!data.assets)return;var fresh=false;
-  Object.keys(data.assets).forEach(function(k){var src=data.assets[k];if(!feeds[k]||!src.candles||!src.candles.length)return;
-   feeds[k].candles=src.candles.slice(-42);feeds[k].tick=src.tick;feeds[k].positions=src.positions||{};fresh=true});
-  if(fresh){realAt=Date.now();source="MT5 DEMO — feed da ponte local";tickSeq++;emit()}
- }).catch(function(){});
+/* Backend local somente leitura: polling de /api/state a cada 2s, SSE em
+   /api/events quando responder e /feed.json como compatibilidade da ponte.
+   Feed fresco (<15s) => selo "MT5 DEMO — backend local" e TODAS as telas
+   (monitor 3D, TV, ficha, etiqueta) leem esta mesma fonte. Sem backend ou
+   feed velho => volta o simulado rotulado, sem erro na tela. */
+function predio_normAssetKey(predio_rawKey){
+ var predio_k=String(predio_rawKey||"").toUpperCase();
+ if(predio_k.indexOf("BTC")>=0)return"BTC";
+ if(predio_k.indexOf("US500")>=0||predio_k.indexOf("NAS")>=0||predio_k.indexOf("SPX")>=0||predio_k.indexOf("US30")>=0)return"US500";
+ if(predio_k.indexOf("WDO")>=0||predio_k.indexOf("DOL")>=0)return"WDO";
+ if(predio_k.indexOf("WIN")>=0||predio_k.indexOf("IND")>=0)return"WIN";
+ return feeds[predio_k]?predio_k:null;
 }
-setInterval(pollBridge,2000);pollBridge();
+function predio_num(predio_v){var predio_n=Number(predio_v);return isFinite(predio_n)?predio_n:null}
+function predio_normSide(predio_rawSide){
+ var predio_s=String(predio_rawSide||"").toLowerCase();
+ if(predio_s.indexOf("compr")>=0||predio_s==="buy"||predio_s==="long"||predio_s==="c")return"comprado";
+ if(predio_s.indexOf("vend")>=0||predio_s==="sell"||predio_s==="short"||predio_s==="v")return"vendido";
+ return null;
+}
+function predio_normPositions(predio_rawPos){
+ var predio_out={};
+ if(!predio_rawPos)return predio_out;
+ if(Array.isArray(predio_rawPos)){
+  predio_rawPos.forEach(function(predio_p){
+   if(!predio_p)return;
+   var predio_id=String(predio_p.bot||predio_p.id||predio_p.comment||predio_p.magic||"").toLowerCase();
+   if(predio_id)predio_out[predio_id]=predio_p;
+  });
+  return predio_out;
+ }
+ Object.keys(predio_rawPos).forEach(function(predio_k){
+  predio_out[String(predio_k).toLowerCase()]=predio_rawPos[predio_k];
+ });
+ return predio_out;
+}
+function predio_stateStaleSeconds(predio_data){
+ if(typeof predio_data.staleSeconds==="number")return predio_data.staleSeconds;
+ var predio_ref=predio_data.generatedAt||predio_data.updatedAt||predio_data.serverTime||null;
+ if(predio_ref){
+  var predio_ts=typeof predio_ref==="number"?predio_ref:Date.parse(predio_ref);
+  if(predio_ts)return Math.max(0,(Date.now()-predio_ts)/1000);
+ }
+ return 0; /* sem carimbo: acabou de chegar do backend local */
+}
+function predio_applyBackendState(predio_data){
+ if(!predio_data||typeof predio_data!=="object")return false;
+ predio_backendStaleSeconds=predio_stateStaleSeconds(predio_data);
+ predio_backendSourceRaw=predio_data.source||null;
+ predio_backendServerTime=predio_data.serverTime||predio_data.generatedAt||null;
+ if(predio_backendStaleSeconds>=15){
+  predio_backendConnected=false;source="SIMULADO — aguardando feed MT5";
+  tickSeq++;emit();return false;
+ }
+ var predio_applied=false;
+ if(predio_data.assets){
+  Object.keys(predio_data.assets).forEach(function(predio_rawKey){
+   var predio_key=predio_normAssetKey(predio_rawKey),predio_src=predio_data.assets[predio_rawKey];
+   if(!predio_key||!predio_src||!Array.isArray(predio_src.candles))return;
+   var predio_candles=[];
+   predio_src.candles.forEach(function(predio_c){
+    if(!predio_c)return;
+    var predio_o=predio_num(predio_c.o),predio_h=predio_num(predio_c.h),
+        predio_l=predio_num(predio_c.l),predio_cl=predio_num(predio_c.c);
+    if(predio_o===null||predio_h===null||predio_l===null||predio_cl===null)return;
+    predio_candles.push({t:predio_c.t||predio_c.time||Date.now(),o:predio_o,h:predio_h,
+     l:predio_l,c:predio_cl,v:predio_num(predio_c.v)||0});
+   });
+   if(!predio_candles.length)return;
+   feeds[predio_key].candles=predio_candles.slice(-42);
+   feeds[predio_key].symbol=predio_src.symbol||predio_rawKey;
+   feeds[predio_key].timeframe=predio_src.timeframe||TF;
+   var predio_tick=predio_src.tick||{};
+   var predio_last=predio_num(predio_tick.last);
+   if(predio_last===null)predio_last=predio_candles[predio_candles.length-1].c;
+   feeds[predio_key].tick={bid:predio_num(predio_tick.bid),ask:predio_num(predio_tick.ask),
+    last:predio_last,time:predio_tick.time||Date.now()};
+   feeds[predio_key].positions=predio_normPositions(predio_src.positions);
+   predio_applied=true;
+  });
+ }
+ var predio_botsRaw=predio_data.bots||[];
+ predio_backendBots=Array.isArray(predio_botsRaw)?predio_botsRaw:
+  Object.keys(predio_botsRaw).map(function(predio_k){
+   var predio_b=predio_botsRaw[predio_k]||{};if(!predio_b.id)predio_b.id=predio_k;return predio_b});
+ predio_backendBots.forEach(function(predio_bot){
+  if(!predio_bot)return;
+  var predio_pos=predio_bot.position||predio_bot.posicao||null;
+  var predio_key=predio_normAssetKey(predio_bot.asset||predio_bot.symbol||"WIN");
+  var predio_id=String(predio_bot.id||predio_bot.bot||predio_bot.name||"").toLowerCase();
+  if(predio_pos&&predio_key&&predio_id&&feeds[predio_key]){
+   if(!feeds[predio_key].positions)feeds[predio_key].positions={};
+   feeds[predio_key].positions[predio_id]=predio_pos;
+  }
+ });
+ var predio_ks=predio_data.killSwitch;
+ if(typeof predio_ks==="boolean")predio_backendKillSwitch=predio_ks;
+ else if(predio_ks&&typeof predio_ks==="object")
+  predio_backendKillSwitch=!!(predio_ks.active||predio_ks.enabled||predio_ks.on);
+ else if(predio_ks===undefined&&typeof predio_data.kill_switch==="boolean")
+  predio_backendKillSwitch=predio_data.kill_switch;
+ predio_backendDecisions=predio_data.lastDecisions||predio_data.decisions||[];
+ if(!predio_applied&&!predio_data.assets)return false;
+ predio_backendConnected=true;predio_backendLastOkAt=Date.now();realAt=Date.now();
+ source="MT5 DEMO — backend local";tickSeq++;emit();
+ predio_connectEvents();
+ return true;
+}
+function predio_fetchJson(predio_url){
+ var predio_ctrl=window.AbortController?new AbortController():null;
+ var predio_timer=predio_ctrl?setTimeout(function(){predio_ctrl.abort()},4000):null;
+ return fetch(predio_url,{cache:"no-store",
+  signal:predio_ctrl?predio_ctrl.signal:undefined})
+ .then(function(predio_r){
+  if(predio_timer)clearTimeout(predio_timer);
+  if(!predio_r.ok)throw new Error("http "+predio_r.status);
+  return predio_r.json();
+ });
+}
+function predio_pollBackend(){
+ if(!window.fetch||predio_polling)return;
+ predio_polling=true;
+ predio_fetchJson(predio_backendBase+"/api/state")
+ .then(function(predio_data){predio_applyBackendState(predio_data)})
+ .catch(function(){
+  return predio_fetchJson(predio_backendBase+"/feed.json")
+   .then(function(predio_data){predio_applyBackendState(predio_data)})
+   .catch(function(){/* sem backend: simulado rotulado, silêncio na tela */});
+ })
+ .then(function(){predio_polling=false},function(){predio_polling=false});
+}
+function predio_connectEvents(){
+ if(predio_eventsSource||!window.EventSource)return;
+ try{
+  predio_eventsSource=new EventSource(predio_backendBase+"/api/events");
+  var predio_onEvent=function(predio_ev){
+   var predio_parsed=null;
+   try{predio_parsed=JSON.parse(predio_ev.data)}catch(predio_err){}
+   if(predio_parsed&&(predio_parsed.assets||predio_parsed.killSwitch!==undefined||
+      predio_parsed.bots))predio_applyBackendState(predio_parsed);
+   else predio_pollBackend();
+  };
+  predio_eventsSource.onmessage=predio_onEvent;
+  ["state","decision","tick","update"].forEach(function(predio_name){
+   predio_eventsSource.addEventListener(predio_name,predio_onEvent);
+  });
+  predio_eventsSource.onerror=function(){
+   if(predio_eventsSource){predio_eventsSource.close();predio_eventsSource=null}
+  };
+ }catch(predio_err){predio_eventsSource=null}
+}
+setInterval(predio_pollBackend,2000);predio_pollBackend();
 /* Posição/resultados por bot, derivados do MESMO preço do feed */
 var entries={};
 function botAsset(bot){var a=(bot.asset||"WIN").toUpperCase();
@@ -280,8 +427,22 @@ function botAsset(bot){var a=(bot.asset||"WIN").toUpperCase();
  if(a==="WDO")return"WDO";return"WIN"}
 function resultFor(bot){
  var k=botAsset(bot),f=feeds[k],price=f.tick.last,a=ASSETS[k];
- var real=f.positions&&f.positions[bot.id];
- if(real&&typeof real.profitPts==="number")return{asset:k,price:price,pts:real.profitPts,r:real.profitPts/a.riskPts,entry:real.priceOpen,side:real.side};
+ var real=f.positions&&(f.positions[String(bot.id||"").toLowerCase()]||
+  f.positions[String(bot.name||"").toLowerCase()]);
+ if(real){
+  var predio_entry=predio_num(real.priceOpen!==undefined?real.priceOpen:
+   (real.entry!==undefined?real.entry:real.openPrice));
+  var predio_side=predio_normSide(real.side||real.direction||real.type);
+  var predio_pts=predio_num(real.profitPts!==undefined?real.profitPts:
+   (real.pts!==undefined?real.pts:real.profitPoints));
+  if(predio_pts===null&&predio_entry!==null&&predio_side)
+   predio_pts=(predio_side==="comprado"?1:-1)*(price-predio_entry);
+  if(predio_pts!==null)return{asset:k,price:price,pts:predio_pts,
+   r:typeof real.resultR==="number"?real.resultR:predio_pts/a.riskPts,
+   entry:predio_entry,side:predio_side};
+ }
+ if(predio_backendConnected)
+  return{asset:k,price:price,pts:0,r:0,entry:null,side:null}; /* backend manda: sem posição lá, sem posição aqui */
  if(!bot.pos)return{asset:k,price:price,pts:0,r:0,entry:null,side:null};
  var key=bot.id+":"+bot.pos;
  if(!entries[key])entries[key]=price-(bot.pos==="comprado"?1:-1)*a.vol*.8;
@@ -289,9 +450,10 @@ function resultFor(bot){
  return{asset:k,price:price,pts:pts,r:pts/a.riskPts,entry:entries[key],side:bot.pos};
 }
 window.__liveTag=function(bot){
- var r=resultFor(bot);if(!bot.pos)return"operando "+r.asset+" "+fmt(r.asset,r.price);
+ var r=resultFor(bot),predio_side=r.side||bot.pos;
+ if(!predio_side)return"operando "+r.asset+" "+fmt(r.asset,r.price);
  var sign=r.pts>=0?"+":"";
- return r.asset+" "+bot.pos+" "+sign+Math.round(r.pts)+" "+ASSETS[r.asset].unit+" · "+sign+r.r.toFixed(2).replace(".",",")+"R";
+ return r.asset+" "+predio_side+" "+sign+Math.round(r.pts)+" "+ASSETS[r.asset].unit+" · "+sign+r.r.toFixed(2).replace(".",",")+"R";
 };
 function draw(ctx,w,h,asset,hue,opts){
  opts=opts||{};var f=feeds[asset]||feeds.WIN,a=ASSETS[f.asset];
@@ -313,7 +475,7 @@ function draw(ctx,w,h,asset,hue,opts){
   ctx.fillStyle="#f5b544";ctx.font="bold 11px monospace";ctx.fillText("entrada "+fmt(f.asset,opts.entry),6,y(opts.entry)-4)}
  ctx.fillStyle="rgba(5,8,26,.88)";ctx.fillRect(0,0,w,28);
  ctx.fillStyle="#fff";ctx.font="bold 13px monospace";ctx.textAlign="left";
- ctx.fillText(f.asset+" "+f.timeframe+"  "+fmt(f.asset,f.tick.last),7,18);
+ ctx.fillText((f.symbol||f.asset)+" "+f.timeframe+"  "+fmt(f.asset,f.tick.last),7,18);
  ctx.fillStyle="#9fb0d8";ctx.font="11px monospace";ctx.textAlign="right";
  ctx.fillText("tick "+timeStr(f.tick.time),w-7,18);ctx.textAlign="left";
  ctx.fillStyle=source.indexOf("SIMULADO")===0?"#f5b544":"#4ade80";ctx.font="bold 10px system-ui";
@@ -322,7 +484,17 @@ function draw(ctx,w,h,asset,hue,opts){
 }
 window.__PredioFeed={feeds:feeds,assets:ASSETS,draw:draw,resultFor:resultFor,botAsset:botAsset,
  fmt:fmt,timeStr:timeStr,onTick:function(fn){listeners.push(fn)},
- get source(){return source},get tickSeq(){return tickSeq}};
+ get source(){return source},get tickSeq(){return tickSeq},
+ backend:{base:predio_backendBase,
+  get connected(){return predio_backendConnected},
+  get killSwitch(){return predio_backendKillSwitch},
+  get bots(){return predio_backendBots},
+  get lastDecisions(){return predio_backendDecisions},
+  get staleSeconds(){return predio_backendStaleSeconds},
+  get sourceRaw(){return predio_backendSourceRaw},
+  get serverTime(){return predio_backendServerTime},
+  get lastOkAt(){return predio_backendLastOkAt},
+  poll:predio_pollBackend}};
 })();
 </script>
 
@@ -4017,7 +4189,7 @@ void main() {
 var fam=[Dt("natalia","Natália",15,0xec4899,"Esposa e sócia CEO","Gestão da empresa","Grupo Irmãos Nascimento",2.5),Dt("jvictor","João Victor",6,0x38bdf8,"Filho mais velho e acionista · gerente de mecânica e serviços de estruturas · engenheiro mecânico","Mecânica, estruturas e robótica","Grupo Irmãos Nascimento",2.5),Dt("jmiguel","João Miguel",3,0x22c55e,"Filho do meio e acionista · gerente de automações","Automações e sistemas com o Hobson","Grupo Irmãos Nascimento",2.5),Dt("isabela","Isabela",5,0xf59e0b,"Filha mais nova e acionista · controle gerencial, RH e médica da família","Gestão, RH e saúde","Grupo Irmãos Nascimento",2.5)];
 fam.forEach(function(b){b.human=!0;b.family=!0;b.mode="familia";b.score=100;b.motive="Família e sociedade: cada um na sua função, todos acionistas, cuidando da empresa juntos."});
 fam[0].doing="na diretoria como CEO";fam[1].doing="projetando estruturas e mecânica";fam[2].doing="desenvolvendo automações e sistemas";fam[3].doing="controle gerencial, RH e saúde";
-var Mi=[...ln,Nt,...fam],At=i=>Mi.find(e=>e.id===i),Gs=["sinuca","TV: futebol","piscina","academia","conversando","no bar"],Ko=[{id:"pre",label:"Pr\xE9-abertura",sub:"s\xF3 plant\xE3o",clock:510},{id:"abertura",label:"Abertura",sub:"escala curta",clock:545},{id:"bom",label:"Hor\xE1rio bom",sub:"time completo",clock:624},{id:"almoco",label:"Almo\xE7o lento",sub:"s\xF3 2 operando",clock:750},{id:"reta",label:"Reta final",sub:"sem entrada nova",clock:1040},{id:"fora",label:"Fora do preg\xE3o",sub:"pr\xE9dio descansa",clock:1275}],as=Ko[2],ha=as.clock,zt=!1,_i=!1,lh=0,Un=null,rs=null,ks=null;function $o(i){if(zt)return["parado",i.floor];if(i.id==="gael")return["bloqueado",8];let e={pre:{iris:["analisando","home"],bento:["analisando","home"],vera:["trabalhando","home"],nina:["trabalhando","home"],dora:["analisando","home"],leo:["trabalhando","home"],re:["trabalhando","home"]},abertura:{iris:["operando","home"],bento:["operando","home"],dora:["operando","home"],lia:["operando","home"],vera:["trabalhando","home"],nina:["trabalhando","home"],re:["trabalhando","home"],olga:["trabalhando","home"]},bom:{iris:["operando","home"],bento:["operando","home"],theo:["operando","home"],lia:["operando","home"],otto:["operando","home"],fefa:["operando","home"],dora:["operando","home"],vera:["trabalhando","home"],nina:["trabalhando","home"],olga:["trabalhando","home"],leo:["trabalhando","home"],re:["trabalhando","home"]},almoco:{iris:["operando","home"],fefa:["operando","home"],vera:["trabalhando","home"],nina:["trabalhando","home"],re:["trabalhando","home"]},reta:{iris:["aguardando","home"],dora:["aguardando","home"],fefa:["operando","home"],vera:["trabalhando","home"],re:["trabalhando","home"],leo:["trabalhando","home"]},fora:{fefa:["operando","home"],leo:["trabalhando","home"],re:["trabalhando","home"]}}[as.id]||{};return e[i.id]?e[i.id]:as.id==="fora"&&i.sleepy?["dormindo","terrace"]:["terraco","terrace"]}function Yo(i){if(i.state==="toElevator"||i.state==="waitElevator")return"indo de elevador";if(i.state==="riding")return"no elevador";if(i.state==="walking")return i.floor===16?"passeando no terra\xE7o":"andando pelo escrit\xF3rio";switch(i.mode){case"operando":return window.__liveTag?window.__liveTag(i):"operando "+i.asset.split(" ")[0]+" "+ca(i.pnlR,2)+"R";case"analisando":return"analisando conf. "+Math.round(i.score);case"aguardando":return"aguardando sinal";case"noticia":return"pausado por not\xEDcia";case"terraco":return"terra\xE7o: "+(i.leisure||"descansando");case"dormindo":return"dormindo no terra\xE7o";case"bloqueado":return"bloqueado";case"parado":return"parado (kill switch)";case"diretoria":return i.doing||"na diretoria";case"familia":return i.doing||"trabalhando na empresa";case"trabalhando":return{vera:"varrendo WIN/WDO",nina:"vigiando not\xEDcias",leo:"rodando backtest",re:"registrando decis\xF5es",olga:"observando o mercado"}[i.id]||"trabalhando";default:return""}}function Ws(i){return{operando:"Entrada demo aprovada: conflu\xEAncia "+Math.round(i.score)+"/100, fora da lateraliza\xE7\xE3o, sem not\xEDcia no caminho e risco em % do capital.",analisando:"Checklist rodando. S\xF3 entra com conflu\xEAncia \u2265 75, dire\xE7\xE3o clara e janela de not\xEDcias limpa.",aguardando:"Sem entrada nova nesta fase. Posi\xE7\xE3o demo aberta seguiria gerenciada pelos alvos A/B/C.",noticia:"Pausado pela Nina: evento forte no calend\xE1rio para este ativo. Entrada nova bloqueada, posi\xE7\xE3o aberta nunca abandonada.",terraco:"Fora da escala desta sess\xE3o. Descanso tamb\xE9m \xE9 regra: mercado lento n\xE3o se opera.",dormindo:"Fora do preg\xE3o. S\xF3 o dry-run de cripto e o laborat\xF3rio seguem acordados.",bloqueado:"Estrat\xE9gia agressiva trancada no 8\xBA andar. S\xF3 sai depois de backtest e demo consistentes \u2014 e com decis\xE3o do Hobson.",parado:"Kill switch acionado na Diretoria. Nenhuma entrada nova em nenhum andar.",trabalhando:"Trabalho de apoio: sem ele, nenhum operador entra. Tudo registrado com motivo.",familia:"Família e sociedade: cada um na sua função, todos acionistas, cuidando da empresa juntos.",diretoria:"De olho no pr\xE9dio. Se algo sair da regra, o kill switch para todo mundo na hora."}[i.mode]||""}var Zg={sinuca:{x:-7.5,z:1.6,pose:"cue"},"TV: futebol":{x:-1.5,z:2.6,pose:"sofa"},piscina:{x:5.5,z:1.8,pose:"swim"},academia:{x:2.2,z:-2.6,pose:"gym"},"no bar":{x:-5,z:-2.8,pose:"bar"},conversando:{x:-3.4,z:3.2,pose:"chat"}};function ua(i){if(["terraco","dormindo","noticia"].includes(i.mode)){let t=i.mode==="noticia"||i.mode==="dormindo"?"TV: futebol":i.leisure||"conversando",n=Zg[t],s=Mi.filter(o=>o!==i&&["terraco","dormindo","noticia"].includes(o.mode)&&(o.mode==="noticia"||o.mode==="dormindo"?"TV: futebol":o.leisure)===t),r=s.filter(o=>o.id<i.id).length;return{floor:16,x:cs(n.x+(r-s.length/2)*1.15,-10,8.4),z:n.z+r%2*.7,pose:i.mode==="dormindo"?"sleep":n.pose,key:t}}if(i.mode==="bloqueado")return{floor:8,x:-2,z:.6,pose:"pace"};if(i.human)return{floor:i.home,x:i.deskX,z:.55,pose:i.family?"type":"stand"};let e=["operando","analisando","trabalhando"].includes(i.mode);return{floor:i.home,x:i.deskX,z:.55,pose:e?"type":"stand"}}var pe={floor:16,y:Ht(16),state:"idle",riders:[],target:16,pickup:16,wait:0,mesh:null,doorL:null,doorR:null},Dn=[];function Xs(i){let e=ua(i);if(i.spot=e,zt){i.path=[],i.state="idle",i.pose="sleep";return}if(["riding","waitElevator","toElevator"].includes(i.state)){i.pendingSpot=e;return}jo(i,e)}function jo(i,e){if(i.spot=e,e.floor===i.floor){let t=cs(e.z+(i.pos3.x<e.x?1.8:-1.8),-3.6,3.8);i.path=[{x:i.pos3.x+(e.x-i.pos3.x)*.4,z:t},{x:e.x,z:e.z}],i.state="walking"}else i.path=[{x:6.5,z:2.6},{x:xi-1.7,z:.4}],i.state="toElevator",i.destFloor=e.floor;i.pose="walk"}function Zo(i){if(i.state="idle",i.pendingSpot){let e=i.pendingSpot;i.pendingSpot=null,jo(i,e);return}i.spot&&(i.pose=i.spot.pose)}var Jg=us?9:4.6;function Kg(i,e){if(zt||_i||["riding","waitElevator"].includes(i.state))return;if(!i.path.length){i.wait-=e,i.wait<=0&&!us&&(i.wait=ct(4,11),i.mode==="bloqueado"||i.mode==="aguardando"||i.human?(i.path=[{x:ct(-8,6),z:ct(-2.5,3.4)}],i.state="walking",i.pose="walk",i.returnSpot=!0):i.mode==="terraco"&&Math.random()<.45&&(i.leisure=hs(Gs),Xs(i)));return}let t=i.path[0],n=t.x-i.pos3.x,s=t.z-i.pos3.z,r=Math.hypot(n,s),o=Jg*e*(i.state==="toElevator"?1.2:1);r<o+.05?(i.pos3.x=t.x,i.pos3.z=t.z,i.path.shift(),i.path.length||(i.state==="toElevator"?(i.state="waitElevator",i.pose="stand",Dn.includes(i)||Dn.push(i)):i.returnSpot?(i.returnSpot=!1,i.spot?(i.path=[{x:i.spot.x,z:i.spot.z}],i.state="walking"):Zo(i)):Zo(i))):(i.pos3.x+=n/r*o,i.pos3.z+=s/r*o,i.heading=Math.atan2(n,s),i.phase+=e*11)}function $g(i){if(_i)return;let e=us?40:11,t=n=>{let s=n-pe.y;return Math.abs(s)<e*i+.02?(pe.y=n,!0):(pe.y+=Math.sign(s)*e*i,!1)};if(pe.state==="idle")Dn.length&&!zt&&(pe.pickup=Dn[0].floor,pe.state="toPickup");else if(pe.state==="toPickup")t(Ht(pe.pickup))&&(pe.floor=pe.pickup,pe.state="boarding",pe.wait=.7,pe.riders=Dn.filter(n=>n.floor===pe.pickup).slice(0,4),pe.riders.forEach(n=>{Dn.splice(Dn.indexOf(n),1),n.state="riding",n.pose="stand"}));else if(pe.state==="boarding")pe.wait-=i,pe.riders.forEach((n,s)=>{n.pos3.x+=(xi-.75+s%2*1.1-n.pos3.x)*Math.min(1,i*6),n.pos3.z+=(-.6+Math.floor(s/2)*1.2-n.pos3.z)*Math.min(1,i*6),n.pos3.y=pe.y,n.heading=-Math.PI/2}),pe.wait<=0&&(pe.state="riding",pe.target=pe.riders.length?pe.riders[0].destFloor:pe.floor);else if(pe.state==="riding")t(Ht(pe.target))&&(pe.floor=pe.target,pe.state="dropping",pe.wait=.6),pe.riders.forEach(n=>n.pos3.y=pe.y);else if(pe.state==="dropping"&&(pe.wait-=i,pe.wait<=0)){let n=pe.riders.filter(s=>s.destFloor===pe.floor);pe.riders=pe.riders.filter(s=>s.destFloor!==pe.floor),n.forEach(s=>{s.floor=pe.floor,s.pos3.y=Ht(s.floor),s.pos3.x=xi-1.7,s.pos3.z=.4,s.state="walking",s.pose="walk";let r=s.pendingSpot||s.spot;s.pendingSpot=null,r?jo(s,r):Zo(s)}),pe.riders.length?(pe.target=pe.riders[0].destFloor,pe.state="riding"):pe.state="idle"}}var os=$e("stage"),jg=$e("gl"),Qg=$e("labels"),ch=$e("sheet"),cn;try{cn=new Ls({antialias:!0})}catch(i){throw $e("fallback").classList.add("show"),i}cn.setPixelRatio(Math.min(devicePixelRatio,1.8));cn.shadowMap.enabled=!0;cn.shadowMap.type=Oo;jg.appendChild(cn.domElement);var Ot=new Xr;Ot.background=new ke(329754);Ot.fog=new Wr(329754,190,560);var gn=new Tt(46,1,.1,950);gn.position.set(innerWidth<700?74:62,innerWidth<700?68:60,innerWidth<700?132:112);var jt=new oa(gn,cn.domElement);jt.target.set(0,23,10);jt.enableDamping=!0;jt.dampingFactor=.08;jt.screenSpacePanning=!1;jt.zoomToCursor=!1;jt.minPolarAngle=.12;jt.maxPolarAngle=Math.PI*.52;jt.minDistance=9;jt.maxDistance=185;jt.touches={ONE:pn.ROTATE,TWO:pn.DOLLY_PAN};Ot.add(new jr(9417983,1709104,.85));var Yn=new ta(13623551,1.5);Yn.position.set(40,90,55);Yn.castShadow=!0;Yn.shadow.mapSize.set(1024,1024);Yn.shadow.camera.left=-30;Yn.shadow.camera.right=30;Yn.shadow.camera.top=70;Yn.shadow.camera.bottom=-10;Ot.add(Yn);var ph=new ea(16761722,900,90,1.9);ph.position.set(0,30,16);Ot.add(ph);var hh={};function vi(i,e=.85,t=.05){let n=i+"_"+e+"_"+t;return hh[n]||(hh[n]=new ui({color:i,roughness:e,metalness:t}))}function me(i,e,t,n,s=0,r=0,o=0,a=Ot,l=!0){let c=new wt(new hi(i,e,t),typeof n=="number"?vi(n):n);return c.position.set(s,r,o),c.castShadow=l,c.receiveShadow=!0,a.add(c),c}function it(i,e,t,n,s=0,r=0,o=0,a=Ot,l=14){let c=new wt(new Kr(i,e,t,l),typeof n=="number"?vi(n):n);return c.position.set(s,r,o),c.castShadow=!0,c.receiveShadow=!0,a.add(c),c}function Ut(i,e,t=0,n=0,s=0,r=Ot){let o=new wt(new $r(i,18,14),typeof e=="number"?vi(e,.5,.25):e);return o.position.set(t,n,s),o.castShadow=!0,r.add(o),o}function vt(i,e=1.4){return new ui({color:i,emissive:i,emissiveIntensity:e,roughness:.4})}var e0=[];function ns(i,e){let t=document.createElement("canvas");t.width=256,t.height=160;let n=new Qi(t);n.colorSpace=ot;let s={cv:t,ctx:t.getContext("2d"),tex:n,seed:i,hue:e,price:50+i*7,data:[]};return e0.push(s),s}function mh(i,e){var assets=["WIN","WDO","WIN","WDO","BTC","WIN"];var asset=assets[(i.seed-1)%assets.length];if(window.__PredioFeed){window.__PredioFeed.draw(i.ctx,i.cv.width,i.cv.height,asset,i.hue)}i.tex.needsUpdate=!0}var yi=[ns(1,"#2dd4bf"),ns(2,"#60a5fa"),ns(3,"#f5b544"),ns(4,"#f472b6"),ns(5,"#4ade80"),ns(6,"#a78bfa")];yi.forEach((i,e)=>{for(let t=0;t<28;t++)mh(i,t)});function Qo(i,e,t){return new wt(new Ps(i,e),new ci({map:t.tex||t}))}function Jo(i,e,t="#fff"){let n=document.createElement("canvas");n.width=512,n.height=128;let s=n.getContext("2d");s.fillStyle="rgba(5,8,26,.88)",s.beginPath(),s.roundRect(6,18,500,92,26),s.fill(),s.strokeStyle=t,s.lineWidth=4,s.stroke(),s.fillStyle="#fff",s.textAlign="center";let fs=44;s.font="bold "+fs+"px system-ui";while(s.measureText(i).width>470&&fs>18){fs-=2;s.font="bold "+fs+"px system-ui"}s.fillText(i,256,e?66:80);if(e){s.fillStyle="#9fb0d8";let fs2=30;s.font="600 "+fs2+"px system-ui";while(s.measureText(e).width>470&&fs2>13){fs2-=1;s.font="600 "+fs2+"px system-ui"}s.fillText(e,256,102)};let r=new Qi(n);r.colorSpace=ot;let o=new Yr(new Is({map:r,transparent:!0,depthTest:!1}));return o.scale.set(7.2,1.8,1),o}{let i=new Bt,e=[];for(let n=0;n<700;n++)e.push(ct(-180,180),ct(25,140),ct(-160,-70));i.setAttribute("position",new dt(e,3)),Ot.add(new Zr(i,new Ds({color:13623551,size:.55}))),Ut(3.2,vt(16051410,.9),-58,82,-100).castShadow=!1;
+var equipePortaria=[Dt("camila","Camila",1,0x14b8a6,"Recepcionista \u00b7 portaria e atendimento","Recep\u00e7\u00e3o do Grupo Irm\u00e3os Nascimento","Grupo Irm\u00e3os Nascimento",-3),Dt("jorge","Jorge",1,0x1e3a8a,"Seguran\u00e7a \u00b7 portaria e ronda da entrada","Seguran\u00e7a da sede","Grupo Irm\u00e3os Nascimento",4.6)];equipePortaria.forEach(function(b){b.human=!0;b.mode="familia";b.score=100;b.motive="Portaria da sede: recep\u00e7\u00e3o e seguran\u00e7a cuidando de quem chega e sai, com expediente e pausas como todo o time."});equipePortaria[0].doing="atendendo na recep\u00e7\u00e3o";equipePortaria[1].doing="de ronda na porta, cumprimentando quem chega";var Mi=[...ln,Nt,...fam,...equipePortaria],At=i=>Mi.find(e=>e.id===i),Gs=["sinuca","TV: futebol","piscina","academia","conversando","no bar","praia: pegar sol","praia: banho de mar","praia: pegar sol"],Ko=[{id:"pre",label:"Pr\xE9-abertura",sub:"s\xF3 plant\xE3o",clock:510},{id:"abertura",label:"Abertura",sub:"escala curta",clock:545},{id:"bom",label:"Hor\xE1rio bom",sub:"time completo",clock:624},{id:"almoco",label:"Almo\xE7o lento",sub:"s\xF3 2 operando",clock:750},{id:"reta",label:"Reta final",sub:"sem entrada nova",clock:1040},{id:"fora",label:"Fora do preg\xE3o",sub:"pr\xE9dio descansa",clock:1275}],as=Ko[2],ha=as.clock,zt=!1,_i=!1,lh=0,Un=null,rs=null,ks=null;function $o(i){if(zt)return["parado",i.floor];if(i.id==="gael")return["bloqueado",8];let e={pre:{iris:["analisando","home"],bento:["analisando","home"],vera:["trabalhando","home"],nina:["trabalhando","home"],dora:["analisando","home"],leo:["trabalhando","home"],re:["trabalhando","home"]},abertura:{iris:["operando","home"],bento:["operando","home"],dora:["operando","home"],lia:["operando","home"],vera:["trabalhando","home"],nina:["trabalhando","home"],re:["trabalhando","home"],olga:["trabalhando","home"]},bom:{iris:["operando","home"],bento:["operando","home"],theo:["operando","home"],lia:["operando","home"],otto:["operando","home"],fefa:["operando","home"],dora:["operando","home"],vera:["trabalhando","home"],nina:["trabalhando","home"],olga:["trabalhando","home"],leo:["trabalhando","home"],re:["trabalhando","home"]},almoco:{iris:["operando","home"],fefa:["operando","home"],vera:["trabalhando","home"],nina:["trabalhando","home"],re:["trabalhando","home"]},reta:{iris:["aguardando","home"],dora:["aguardando","home"],fefa:["operando","home"],vera:["trabalhando","home"],re:["trabalhando","home"],leo:["trabalhando","home"]},fora:{fefa:["operando","home"],leo:["trabalhando","home"],re:["trabalhando","home"]}}[as.id]||{};return e[i.id]?e[i.id]:as.id==="fora"&&i.sleepy?["dormindo","terrace"]:["terraco","terrace"]}function Yo(i){if(i.state==="toElevator"||i.state==="waitElevator")return"indo de elevador";if(i.state==="riding")return"no elevador";if(i.state==="walking")return i.floor===16?"passeando no terra\xE7o":"andando pelo escrit\xF3rio";switch(i.mode){case"operando":return window.__liveTag?window.__liveTag(i):"operando "+i.asset.split(" ")[0]+" "+ca(i.pnlR,2)+"R";case"analisando":return"analisando conf. "+Math.round(i.score);case"aguardando":return"aguardando sinal";case"noticia":return"pausado por not\xEDcia";case"terraco":return"terra\xE7o: "+(i.leisure||"descansando");case"dormindo":return"dormindo no terra\xE7o";case"bloqueado":return"bloqueado";case"parado":return"parado (kill switch)";case"diretoria":return i.doing||"na diretoria";case"familia":return i.doing||"trabalhando na empresa";case"trabalhando":return{vera:"varrendo WIN/WDO",nina:"vigiando not\xEDcias",leo:"rodando backtest",re:"registrando decis\xF5es",olga:"observando o mercado"}[i.id]||"trabalhando";default:return""}}function Ws(i){return{operando:"Entrada demo aprovada: conflu\xEAncia "+Math.round(i.score)+"/100, fora da lateraliza\xE7\xE3o, sem not\xEDcia no caminho e risco em % do capital.",analisando:"Checklist rodando. S\xF3 entra com conflu\xEAncia \u2265 75, dire\xE7\xE3o clara e janela de not\xEDcias limpa.",aguardando:"Sem entrada nova nesta fase. Posi\xE7\xE3o demo aberta seguiria gerenciada pelos alvos A/B/C.",noticia:"Pausado pela Nina: evento forte no calend\xE1rio para este ativo. Entrada nova bloqueada, posi\xE7\xE3o aberta nunca abandonada.",terraco:"Fora da escala desta sess\xE3o. Descanso tamb\xE9m \xE9 regra: mercado lento n\xE3o se opera.",dormindo:"Fora do preg\xE3o. S\xF3 o dry-run de cripto e o laborat\xF3rio seguem acordados.",bloqueado:"Estrat\xE9gia agressiva trancada no 8\xBA andar. S\xF3 sai depois de backtest e demo consistentes \u2014 e com decis\xE3o do Hobson.",parado:"Kill switch acionado na Diretoria. Nenhuma entrada nova em nenhum andar.",trabalhando:"Trabalho de apoio: sem ele, nenhum operador entra. Tudo registrado com motivo.",familia:"Família e sociedade: cada um na sua função, todos acionistas, cuidando da empresa juntos.",diretoria:"De olho no pr\xE9dio. Se algo sair da regra, o kill switch para todo mundo na hora."}[i.mode]||""}var Zg={sinuca:{x:-7.5,z:1.6,pose:"cue"},"TV: futebol":{x:-1.5,z:2.6,pose:"sofa"},piscina:{x:5.5,z:1.8,pose:"swim"},academia:{x:2.2,z:-2.6,pose:"gym"},"no bar":{x:-5,z:-2.8,pose:"bar"},conversando:{x:-3.4,z:3.2,pose:"chat"},"praia: pegar sol":{x:-17,z:38,pose:"sofa"},"praia: banho de mar":{x:13,z:54,pose:"swim"}};function ua(i){if(["terraco","dormindo","noticia"].includes(i.mode)){let t=i.mode==="noticia"||i.mode==="dormindo"?"TV: futebol":i.leisure||"conversando",n=Zg[t],s=Mi.filter(o=>o!==i&&["terraco","dormindo","noticia"].includes(o.mode)&&(o.mode==="noticia"||o.mode==="dormindo"?"TV: futebol":o.leisure)===t),r=s.filter(o=>o.id<i.id).length;return{floor:t.indexOf("praia:")===0?1:16,x:cs(n.x+(r-s.length/2)*1.6,-23,23),z:n.z+r%2*.9,pose:i.mode==="dormindo"?"sleep":n.pose,key:t}}if(i.mode==="bloqueado")return{floor:8,x:-2,z:.6,pose:"pace"};if(i.human)return{floor:i.home,x:i.deskX,z:i.id==="camila"?-2.7:i.id==="jorge"?3.4:.55,pose:i.family||i.id==="camila"?"type":"stand"};let e=["operando","analisando","trabalhando"].includes(i.mode);return{floor:i.home,x:i.deskX,z:.55,pose:e?"type":"stand"}}var pe={floor:16,y:Ht(16),state:"idle",riders:[],target:16,pickup:16,wait:0,mesh:null,doorL:null,doorR:null},Dn=[];function Xs(i){let e=ua(i);if(i.spot=e,zt){i.path=[],i.state="idle",i.pose="sleep";return}if(["riding","waitElevator","toElevator"].includes(i.state)){i.pendingSpot=e;return}jo(i,e)}function jo(i,e){if(i.spot=e,e.floor===i.floor){let t=cs(e.z+(i.pos3.x<e.x?1.8:-1.8),-3.6,3.8);i.path=[{x:i.pos3.x+(e.x-i.pos3.x)*.4,z:t},{x:e.x,z:e.z}],i.state="walking"}else i.path=[{x:6.5,z:2.6},{x:xi-1.7,z:.4}],i.state="toElevator",i.destFloor=e.floor;i.pose="walk"}function Zo(i){if(i.state="idle",i.pendingSpot){let e=i.pendingSpot;i.pendingSpot=null,jo(i,e);return}i.spot&&(i.pose=i.spot.pose)}var Jg=us?9:4.6;function Kg(i,e){if(zt||_i||["riding","waitElevator"].includes(i.state))return;if(!i.path.length){i.wait-=e,i.wait<=0&&!us&&(i.wait=ct(4,11),i.mode==="bloqueado"||i.mode==="aguardando"||i.human?(i.path=[{x:ct(-8,6),z:ct(-2.5,3.4)}],i.state="walking",i.pose="walk",i.returnSpot=!0):i.mode==="terraco"&&Math.random()<.45&&(i.leisure=hs(Gs),Xs(i)));return}let t=i.path[0],n=t.x-i.pos3.x,s=t.z-i.pos3.z,r=Math.hypot(n,s),o=Jg*e*(i.state==="toElevator"?1.2:1);r<o+.05?(i.pos3.x=t.x,i.pos3.z=t.z,i.path.shift(),i.path.length||(i.state==="toElevator"?(i.state="waitElevator",i.pose="stand",Dn.includes(i)||Dn.push(i)):i.returnSpot?(i.returnSpot=!1,i.spot?(i.path=[{x:i.spot.x,z:i.spot.z}],i.state="walking"):Zo(i)):Zo(i))):(i.pos3.x+=n/r*o,i.pos3.z+=s/r*o,i.heading=Math.atan2(n,s),i.phase+=e*11)}function $g(i){if(_i)return;let e=us?40:11,t=n=>{let s=n-pe.y;return Math.abs(s)<e*i+.02?(pe.y=n,!0):(pe.y+=Math.sign(s)*e*i,!1)};if(pe.state==="idle")Dn.length&&!zt&&(pe.pickup=Dn[0].floor,pe.state="toPickup");else if(pe.state==="toPickup")t(Ht(pe.pickup))&&(pe.floor=pe.pickup,pe.state="boarding",pe.wait=.7,pe.riders=Dn.filter(n=>n.floor===pe.pickup).slice(0,4),pe.riders.forEach(n=>{Dn.splice(Dn.indexOf(n),1),n.state="riding",n.pose="stand"}));else if(pe.state==="boarding")pe.wait-=i,pe.riders.forEach((n,s)=>{n.pos3.x+=(xi-.75+s%2*1.1-n.pos3.x)*Math.min(1,i*6),n.pos3.z+=(-.6+Math.floor(s/2)*1.2-n.pos3.z)*Math.min(1,i*6),n.pos3.y=pe.y,n.heading=-Math.PI/2}),pe.wait<=0&&(pe.state="riding",pe.target=pe.riders.length?pe.riders[0].destFloor:pe.floor);else if(pe.state==="riding")t(Ht(pe.target))&&(pe.floor=pe.target,pe.state="dropping",pe.wait=.6),pe.riders.forEach(n=>n.pos3.y=pe.y);else if(pe.state==="dropping"&&(pe.wait-=i,pe.wait<=0)){let n=pe.riders.filter(s=>s.destFloor===pe.floor);pe.riders=pe.riders.filter(s=>s.destFloor!==pe.floor),n.forEach(s=>{s.floor=pe.floor,s.pos3.y=Ht(s.floor),s.pos3.x=xi-1.7,s.pos3.z=.4,s.state="walking",s.pose="walk";let r=s.pendingSpot||s.spot;s.pendingSpot=null,r?jo(s,r):Zo(s)}),pe.riders.length?(pe.target=pe.riders[0].destFloor,pe.state="riding"):pe.state="idle"}}var os=$e("stage"),jg=$e("gl"),Qg=$e("labels"),ch=$e("sheet"),cn;try{cn=new Ls({antialias:!0})}catch(i){throw $e("fallback").classList.add("show"),i}cn.setPixelRatio(Math.min(devicePixelRatio,1.8));cn.shadowMap.enabled=!0;cn.shadowMap.type=Oo;jg.appendChild(cn.domElement);var Ot=new Xr;Ot.background=new ke(329754);Ot.fog=new Wr(329754,190,560);var gn=new Tt(46,1,.1,950);gn.position.set(innerWidth<700?74:62,innerWidth<700?68:60,innerWidth<700?132:112);var jt=new oa(gn,cn.domElement);jt.target.set(0,23,10);jt.enableDamping=!0;jt.dampingFactor=.08;jt.screenSpacePanning=!1;jt.zoomToCursor=!1;jt.minPolarAngle=.12;jt.maxPolarAngle=Math.PI*.52;jt.minDistance=9;jt.maxDistance=185;jt.touches={ONE:pn.ROTATE,TWO:pn.DOLLY_PAN};Ot.add(new jr(9417983,1709104,.85));var Yn=new ta(13623551,1.5);Yn.position.set(40,90,55);Yn.castShadow=!0;Yn.shadow.mapSize.set(1024,1024);Yn.shadow.camera.left=-30;Yn.shadow.camera.right=30;Yn.shadow.camera.top=70;Yn.shadow.camera.bottom=-10;Ot.add(Yn);var ph=new ea(16761722,900,90,1.9);ph.position.set(0,30,16);Ot.add(ph);var hh={};function vi(i,e=.85,t=.05){let n=i+"_"+e+"_"+t;return hh[n]||(hh[n]=new ui({color:i,roughness:e,metalness:t}))}function me(i,e,t,n,s=0,r=0,o=0,a=Ot,l=!0){let c=new wt(new hi(i,e,t),typeof n=="number"?vi(n):n);return c.position.set(s,r,o),c.castShadow=l,c.receiveShadow=!0,a.add(c),c}function it(i,e,t,n,s=0,r=0,o=0,a=Ot,l=14){let c=new wt(new Kr(i,e,t,l),typeof n=="number"?vi(n):n);return c.position.set(s,r,o),c.castShadow=!0,c.receiveShadow=!0,a.add(c),c}function Ut(i,e,t=0,n=0,s=0,r=Ot){let o=new wt(new $r(i,18,14),typeof e=="number"?vi(e,.5,.25):e);return o.position.set(t,n,s),o.castShadow=!0,r.add(o),o}function vt(i,e=1.4){return new ui({color:i,emissive:i,emissiveIntensity:e,roughness:.4})}var e0=[];function ns(i,e){let t=document.createElement("canvas");t.width=256,t.height=160;let n=new Qi(t);n.colorSpace=ot;let s={cv:t,ctx:t.getContext("2d"),tex:n,seed:i,hue:e,price:50+i*7,data:[]};return e0.push(s),s}function mh(i,e){var assets=["WIN","WDO","WIN","WDO","BTC","WIN"];var asset=assets[(i.seed-1)%assets.length];if(window.__PredioFeed){window.__PredioFeed.draw(i.ctx,i.cv.width,i.cv.height,asset,i.hue)}i.tex.needsUpdate=!0}var yi=[ns(1,"#2dd4bf"),ns(2,"#60a5fa"),ns(3,"#f5b544"),ns(4,"#f472b6"),ns(5,"#4ade80"),ns(6,"#a78bfa")];yi.forEach((i,e)=>{for(let t=0;t<28;t++)mh(i,t)});function Qo(i,e,t){return new wt(new Ps(i,e),new ci({map:t.tex||t}))}function Jo(i,e,t="#fff"){let n=document.createElement("canvas");n.width=512,n.height=128;let s=n.getContext("2d");s.fillStyle="rgba(5,8,26,.88)",s.beginPath(),s.roundRect(6,18,500,92,26),s.fill(),s.strokeStyle=t,s.lineWidth=4,s.stroke(),s.fillStyle="#fff",s.textAlign="center";let fs=44;s.font="bold "+fs+"px system-ui";while(s.measureText(i).width>470&&fs>18){fs-=2;s.font="bold "+fs+"px system-ui"}s.fillText(i,256,e?66:80);if(e){s.fillStyle="#9fb0d8";let fs2=30;s.font="600 "+fs2+"px system-ui";while(s.measureText(e).width>470&&fs2>13){fs2-=1;s.font="600 "+fs2+"px system-ui"}s.fillText(e,256,102)};let r=new Qi(n);r.colorSpace=ot;let o=new Yr(new Is({map:r,transparent:!0,depthTest:!1}));return o.scale.set(7.2,1.8,1),o}{let i=new Bt,e=[];for(let n=0;n<700;n++)e.push(ct(-180,180),ct(25,140),ct(-160,-70));i.setAttribute("position",new dt(e,3)),Ot.add(new Zr(i,new Ds({color:13623551,size:.55}))),Ut(3.2,vt(16051410,.9),-58,82,-100).castShadow=!1;
 /* ===== Fortaleza · Beira Mar realista pelas fotos: baía curva, espigão, jangadas, dia/noite ===== */
 var cars=[],waves=[],boats=[],walkers=[],clouds=[],foamSegs=[],plane=null,planeLights=[];
 var cityDay=true,cityMats=[],citySeed=20261221;
@@ -4058,8 +4230,8 @@ function skyTexture(top,mid,bot){var cv=document.createElement("canvas");cv.widt
  var tx=new Qi(cv);tx.colorSpace=ot;return tx}
 var skyDayTex=skyTexture("#2f7fd0","#79bde8","#dff3fb"),skyNightTex=skyTexture("#020617","#071633","#12325e");
 var skyMat=new ci({map:skyDayTex,side:1,depthWrite:false,fog:false});
-gn.far=950;gn.updateProjectionMatrix();
-var skyDome=new wt(new $r(335,24,14),skyMat);skyDome.position.set(0,20,0);Ot.add(skyDome);
+gn.far=2200;gn.updateProjectionMatrix();
+var skyDome=new wt(new $r(900,24,14),skyMat);skyDome.position.set(0,20,0);Ot.add(skyDome);
 var sunGroup=new ut;sunGroup.position.set(96,112,58);Ot.add(sunGroup);
 csph(sunGroup,7,cbasic(0xfff3b0,0xfff3b0,{fog:false}),0,0,0);
 csph(sunGroup,13,cbasic(0xffedb5,0xffedb5,{opacity:.28,fog:false,depthWrite:false}),0,0,0);
@@ -4079,7 +4251,7 @@ function shoreSlope(x){return .0027*x-.018}
 function avenueZ(x){return shoreZ(x)-31}
 function sidewalkZ(x){return shoreZ(x)-19}
 function strip(offset,width,mat,y,step){step=step||24;
- for(var x=-144;x<=144;x+=step){var seg=cbox(Ot,step+1.6,.32,width,mat,x,y,shoreZ(x)+offset,-Math.atan(shoreSlope(x)));
+ for(var x=-430;x<=430;x+=step){var seg=cbox(Ot,step+1.6,.32,width,mat,x,y,shoreZ(x)+offset,-Math.atan(shoreSlope(x)));
   seg.castShadow=false}}
 var groundMat=cmat(0xa9ad9c,0x0b3d2e,{rough:1});
 cbox(Ot,360,1,250,groundMat,0,-.85,-18);
@@ -4261,9 +4433,9 @@ var carColors=[0xf8fafc,0xe5e7eb,0xef4444,0x2563eb,0xf59e0b,0x22c55e,0x111827,0x
 for(var cz_ci4=0;cz_ci4<17;cz_ci4++){var cz_dir=cz_ci4%2?1:-1,cz_bus=cz_ci4%5===0;
  var cz_cg=makeCar(cz_bus?0x0ea5e9:carColors[cz_ci4%carColors.length],cz_bus);
  cars.push({g:cz_cg,cz_dir:cz_dir,x:crr(-140,140),lane:(cz_dir>0?-2.7:2.7)+(cz_ci4%3-1)*1.65,speed:crr(9,17)*(cz_bus?.74:1)})}
-for(var cz_ci5=0;cz_ci5<5;cz_ci5++){var dir2=cz_ci5%2?1:-1,cz_sx6=crossStreets[cz_ci5%crossStreets.length];
- var cg2=makeCar(carColors[(cz_ci5+3)%carColors.length],false);
- cars.push({g:cg2,cz_dir:dir2,x:cz_sx6+(dir2>0?2.1:-2.1),z:crr(-70,8),speed:crr(7,12),vertical:true})}
+for(var cz_ci5=0;cz_ci5<8;cz_ci5++){var cz_dir2=cz_ci5%2?1:-1,cz_sx6=crossStreets[cz_ci5%crossStreets.length];
+ var cz_cg2=makeCar(carColors[(cz_ci5+3)%carColors.length],false);
+ cars.push({g:cz_cg2,cz_dir:cz_dir2,x:cz_sx6+(cz_dir2>0?2.1:-2.1),z:crr(-70,8),speed:crr(7,12),vertical:true})}
 /* Avião cruzando sobre o mar */
 plane=new ut;Ot.add(plane);
 var cz_fus=ccyl(plane,.85,1.05,13,cmat(0xf8fafc,0x94a3b8,{rough:.42,metal:.18}),0,0,0,14);cz_fus.rotation.z=Math.PI/2;
@@ -4275,12 +4447,189 @@ cbox(plane,5.8,.48,.08,cmat(0x7dd3fc,0x0c4a6e,{rough:.25,metal:.2}),.8,.38,.92,0
  var s=csph(plane,.26,cmat(li===2?0xffffff:(li?0x22c55e:0xef4444),li===2?0xffffff:(li?0x22c55e:0xef4444),{glow:true}),lp[0],-.2,lp[1]);
  s.castShadow=false;planeLights.push(s)});
 plane.position.set(-205,84,82);plane.rotation.y=.1;
-var planeWait=5;
+var planeWait=1.2;plane.scale.set(1.35,1.35,1.35);
+
+/* ===== Beira Mar viva: horizonte sem fim, tráfego, vizinhos, calçadão (2026-12-21) ===== */
+var praiaViva_anim=[];
+(function(){
+ var praiaViva_sea=cbox(Ot,1700,.4,760,cmat(0x0a8fb4,0x043653,{rough:.3,metal:.06}),0,-.78,430);praiaViva_sea.castShadow=false;
+ var praiaViva_sand=cbox(Ot,1700,.35,90,cmat(0xf0dda9,0xa68d5d,{rough:1}),0,-.55,18);praiaViva_sand.castShadow=false;
+ var praiaViva_ground=cbox(Ot,1700,.8,420,cmat(0xa9ad9c,0x0b3d2e,{rough:1}),0,-1.05,-230);praiaViva_ground.castShadow=false;
+ [-430,-360,-290,290,360,430].forEach(function(praiaViva_x){
+   cbox(Ot,72,.3,10.5,cmat(0xf0dda9,0xa68d5d,{rough:1}),praiaViva_x,-.27,shoreZ(praiaViva_x)-11,-Math.atan(shoreSlope(praiaViva_x))).castShadow=false;
+   cbox(Ot,72,.3,11,cmat(0x3d444c,0x1f2937,{rough:.96}),praiaViva_x,-.16,avenueZ(praiaViva_x),-Math.atan(shoreSlope(praiaViva_x))).castShadow=false;
+   cbox(Ot,72,.28,6.6,cmat(0xd7dcdd,0x64748b,{rough:.95}),praiaViva_x,-.2,sidewalkZ(praiaViva_x),-Math.atan(shoreSlope(praiaViva_x))).castShadow=false;
+   for(var praiaViva_b=0;praiaViva_b<4;praiaViva_b++)neighbor(praiaViva_x-24+praiaViva_b*16,-30-crr(0,26),crr(9,14),crr(24,58),10);
+ });
+ for(var praiaViva_ci=0;praiaViva_ci<16;praiaViva_ci++){
+   var praiaViva_dir=praiaViva_ci%2?1:-1,praiaViva_bus=praiaViva_ci%4===0;
+   var praiaViva_car=makeCar(praiaViva_bus?0x22c55e:carColors[praiaViva_ci%carColors.length],praiaViva_bus);
+   cars.push({g:praiaViva_car,cz_dir:praiaViva_dir,x:-200+praiaViva_ci*26,lane:(praiaViva_dir>0?-2.7:2.7)+(praiaViva_ci%3-1)*1.65,speed:crr(11,19)*(praiaViva_bus?.74:1)});
+ }
+ var praiaViva_parkCars=[];
+ [-44,44].forEach(function(praiaViva_px){
+   cbox(Ot,34,.22,9,cmat(0x4b5563,0x1f2937,{rough:.95}),praiaViva_px,-.05,23.5).castShadow=false;
+   for(var praiaViva_s=0;praiaViva_s<7;praiaViva_s++){
+     cbox(Ot,.22,.06,4.4,cmat(0xf8fafc,0xcbd5e1),praiaViva_px-15+praiaViva_s*5,.08,23.5).castShadow=false;
+     if(praiaViva_s<6){var praiaViva_pc=makeCar(carColors[praiaViva_s%carColors.length],false);
+       praiaViva_pc.position.set(praiaViva_px-12.5+praiaViva_s*5,0,25.2);praiaViva_pc.rotation.y=Math.PI/2;}
+   }
+   for(var praiaViva_m=0;praiaViva_m<3;praiaViva_m++){
+     var praiaViva_mc=makeCar(carColors[(praiaViva_m+2)%carColors.length],false);
+     praiaViva_parkCars.push({g:praiaViva_mc,cx:praiaViva_px,ph:praiaViva_m*2.1,r:11-praiaViva_m*2.2});
+   }
+ });
+ praiaViva_anim.push(function(praiaViva_t){
+   praiaViva_parkCars.forEach(function(praiaViva_c){
+     var praiaViva_a=praiaViva_t*.32+praiaViva_c.ph;
+     praiaViva_c.g.position.set(praiaViva_c.cx+Math.cos(praiaViva_a)*praiaViva_c.r,0,21.8+Math.sin(praiaViva_a)*2.1);
+     praiaViva_c.g.rotation.y=-praiaViva_a+(Math.sin(praiaViva_a)>0?0:Math.PI);
+   });
+ });
+ for(var praiaViva_z=0;praiaViva_z<6;praiaViva_z++)
+   cbox(Ot,4.6,.07,.85,cmat(0xffffff,0xe2e8f0),0,.04,11.5+praiaViva_z*1.7).castShadow=false;
+ var praiaViva_guards=[];
+ [-38,0,38].forEach(function(praiaViva_gx,praiaViva_gi){
+   var praiaViva_g=new ut;praiaViva_g.position.set(praiaViva_gx+3.4,0,avenueZ(praiaViva_gx)+6.8);Ot.add(praiaViva_g);
+   ccyl(praiaViva_g,.24,.3,1.1,cmat(0xfacc15,0xa16207,{rough:.8}),0,.78,0,8);
+   csph(praiaViva_g,.26,cmat(0xd9a066,0x5b3a24),0,1.62,0);
+   ccyl(praiaViva_g,.3,.32,.22,cmat(0x1e3a8a,0x172554),0,1.86,0,10);
+   var praiaViva_arm=new ut;praiaViva_arm.position.set(.3,1.28,0);praiaViva_g.add(praiaViva_arm);
+   cbox(praiaViva_arm,.16,.95,.16,cmat(0xfacc15,0xa16207),0,.42,0,0,false);
+   csph(praiaViva_arm,.14,cmat(0xd9a066,0x5b3a24),0,.95,0);
+   var praiaViva_sign=Jo("GUARDA","trânsito","#facc15");praiaViva_sign.scale.set(2.6,.65,1);
+   praiaViva_sign.position.set(0,2.55,0);praiaViva_g.add(praiaViva_sign);
+   praiaViva_guards.push({arm:praiaViva_arm,ph:praiaViva_gi*2.2});
+ });
+ praiaViva_anim.push(function(praiaViva_t){
+   praiaViva_guards.forEach(function(praiaViva_g){
+     praiaViva_g.arm.rotation.z=-.5+Math.sin(praiaViva_t*2.4+praiaViva_g.ph)*.85;
+   });
+ });
+ var praiaViva_runners=[],praiaViva_cyclists=[];
+ for(var praiaViva_r=0;praiaViva_r<10;praiaViva_r++){
+   var praiaViva_rg=new ut;Ot.add(praiaViva_rg);
+   ccyl(praiaViva_rg,.19,.25,1.02,cmat(cpick(peopleColors),0x1e293b,{rough:.8}),0,.78,0,8);
+   csph(praiaViva_rg,.23,cmat(0xd9a066,0x5b3a24),0,1.55,0);
+   praiaViva_runners.push({g:praiaViva_rg,x:crr(-150,150),dir:praiaViva_r%2?1:-1,speed:crr(3.4,5.2),ph:crnd()*6.28});
+ }
+ for(var praiaViva_cy=0;praiaViva_cy<7;praiaViva_cy++){
+   var praiaViva_cg=new ut;Ot.add(praiaViva_cg);
+   [-.55,.55].forEach(function(praiaViva_wx){
+     var praiaViva_wheel=ccyl(praiaViva_cg,.42,.42,.07,cmat(0x111827,0x030712),praiaViva_wx,.42,0,14);
+     praiaViva_wheel.rotation.x=Math.PI/2;});
+   cbox(praiaViva_cg,1.15,.09,.09,cmat(0xef4444,0x7f1d1d),0,.62,0,0,false);
+   ccyl(praiaViva_cg,.19,.25,.95,cmat(cpick(peopleColors),0x1e293b),-.05,1.25,0,8);
+   csph(praiaViva_cg,.23,cmat(0xd9a066,0x5b3a24),0,1.95,0);
+   praiaViva_cyclists.push({g:praiaViva_cg,x:crr(-150,150),dir:praiaViva_cy%2?1:-1,speed:crr(5.5,8),ph:crnd()*6.28});
+ }
+ praiaViva_anim.push(function(praiaViva_t,praiaViva_step){
+   praiaViva_runners.forEach(function(praiaViva_r){
+     praiaViva_r.x+=praiaViva_r.dir*praiaViva_r.speed*praiaViva_step;
+     if(praiaViva_r.x>205)praiaViva_r.x=-205;if(praiaViva_r.x<-205)praiaViva_r.x=205;
+     praiaViva_r.g.position.set(praiaViva_r.x,Math.abs(Math.sin(praiaViva_t*8+praiaViva_r.ph))*.16,sidewalkZ(praiaViva_r.x)-1.2);
+     praiaViva_r.g.rotation.y=-Math.atan(shoreSlope(praiaViva_r.x))+(praiaViva_r.dir<0?Math.PI:0);
+     praiaViva_r.g.rotation.z=Math.sin(praiaViva_t*8+praiaViva_r.ph)*.08;
+   });
+   praiaViva_cyclists.forEach(function(praiaViva_c){
+     praiaViva_c.x+=praiaViva_c.dir*praiaViva_c.speed*praiaViva_step;
+     if(praiaViva_c.x>205)praiaViva_c.x=-205;if(praiaViva_c.x<-205)praiaViva_c.x=205;
+     praiaViva_c.g.position.set(praiaViva_c.x,0,shoreZ(praiaViva_c.x)-24.6);
+     praiaViva_c.g.rotation.y=-Math.atan(shoreSlope(praiaViva_c.x))+(praiaViva_c.dir<0?Math.PI:0);
+   });
+ });
+ [-72,-36,36,72].forEach(function(praiaViva_qx){
+   var praiaViva_qz=shoreZ(praiaViva_qx)-15.6;
+   for(var praiaViva_tb=0;praiaViva_tb<3;praiaViva_tb++){
+     var praiaViva_tx=praiaViva_qx-4+praiaViva_tb*4,praiaViva_tz=praiaViva_qz+4.6;
+     ccyl(Ot,.75,.75,.12,cmat(0xf8fafc,0x94a3b8),praiaViva_tx,.78,praiaViva_tz,12);
+     ccyl(Ot,.07,.09,.78,cmat(0x64748b,0x1f2937),praiaViva_tx,.39,praiaViva_tz,8);
+     ccyl(Ot,.05,.06,2,cmat(0xf8fafc,0x94a3b8),praiaViva_tx,1.35,praiaViva_tz,7);
+     ccyl(Ot,.08,1.5,.55,cmat(cpick(umbrellaColors),0x334155,{rough:.75}),praiaViva_tx,2.45,praiaViva_tz,10,true);
+     [-1.05,1.05].forEach(function(praiaViva_off){
+       csph(Ot,.3,cmat(cpick(peopleColors),0x1e293b),praiaViva_tx+praiaViva_off,.72,praiaViva_tz,.78,1.35,.78);
+       csph(Ot,.22,cmat(0xd9a066,0x5b3a24),praiaViva_tx+praiaViva_off,1.32,praiaViva_tz);
+     });
+     csph(Ot,.16,cmat(0xf59e0b,0x92400e),praiaViva_tx,.92,praiaViva_tz,1,.55,1);
+   }
+ });
+ function praiaViva_loja(praiaViva_x,praiaViva_nome,praiaViva_sub,praiaViva_cor,praiaViva_toldo){
+   var praiaViva_g=new ut;praiaViva_g.position.set(praiaViva_x,0,-3);Ot.add(praiaViva_g);
+   cbox(praiaViva_g,15,6.4,11,cmat(0xf5efe0,0x334155,{rough:.85}),0,3.2,0,0,true);
+   cbox(praiaViva_g,15.8,.7,11.8,cmat(praiaViva_cor,praiaViva_cor,{rough:.6}),0,6.7,0,0,true);
+   cbox(praiaViva_g,12.5,3.4,.3,cmat(0x9fd4e8,0x0f172a,{rough:.22,metal:.25}),0,2,5.65,0,false);
+   cbox(praiaViva_g,13.5,.28,3.2,cmat(praiaViva_toldo,praiaViva_toldo,{rough:.8}),0,4.15,6.6,0,true);
+   [-5,0,5].forEach(function(praiaViva_tx){
+     ccyl(praiaViva_g,.7,.7,.12,cmat(0xf8fafc,0x94a3b8),praiaViva_tx,.78,8.6,12);
+     ccyl(praiaViva_g,.07,.09,.78,cmat(0x64748b,0x1f2937),praiaViva_tx,.39,8.6,8);
+     csph(praiaViva_g,.3,cmat(cpick(peopleColors),0x1e293b),praiaViva_tx-1,.72,8.6,.78,1.35,.78);
+     csph(praiaViva_g,.22,cmat(0xd9a066,0x5b3a24),praiaViva_tx-1,1.32,8.6);
+   });
+   var praiaViva_sign=Jo(praiaViva_nome,praiaViva_sub,"#ffffff");
+   praiaViva_sign.scale.set(12,3,1);praiaViva_sign.position.set(0,8.6,4.5);praiaViva_g.add(praiaViva_sign);
+   return praiaViva_g;
+ }
+ praiaViva_loja(-31,"McDonald's","lanches · Beira Mar",0xdc2626,0xfacc15);
+ praiaViva_loja(31,"Burger King","lanches · Beira Mar",0x7c2d12,0xdc2626);
+ praiaViva_loja(-52,"STEAKHOUSE","restaurante chique · Fortaleza",0x1f2937,0x92400e);
+ praiaViva_loja(52,"Carneiro do Ordones","restaurante · Beira Mar",0x166534,0xf59e0b);
+ var praiaViva_heli=new ut;Ot.add(praiaViva_heli);
+ csph(praiaViva_heli,1.5,cmat(0xf8fafc,0x94a3b8,{rough:.4,metal:.2}),0,0,0,1.7,.85,.9);
+ csph(praiaViva_heli,1.05,cmat(0x7dd3fc,0x0c4a6e,{rough:.25,metal:.2}),1.15,.18,0,1,.72,.82);
+ cbox(praiaViva_heli,5.2,.32,.32,cmat(0xe2e8f0,0x64748b),-3.6,.32,0,0,false);
+ cbox(praiaViva_heli,.18,1.5,.7,cmat(0x0ea5e9,0x075985),-6.1,.75,0,0,false);
+ var praiaViva_rotor=new ut;praiaViva_rotor.position.set(0,1.35,0);praiaViva_heli.add(praiaViva_rotor);
+ cbox(praiaViva_rotor,11,.09,.55,cmat(0x334155,0x111827),0,0,0,0,false);
+ cbox(praiaViva_rotor,.55,.09,11,cmat(0x334155,0x111827),0,0,0,0,false);
+ var praiaViva_heliLight=csph(praiaViva_heli,.3,cmat(0xef4444,0xef4444,{glow:true}),-6.1,1.6,0);
+ praiaViva_anim.push(function(praiaViva_t){
+   var praiaViva_a=praiaViva_t*.14;
+   praiaViva_heli.position.set(Math.cos(praiaViva_a)*105,58+Math.sin(praiaViva_t*.7)*3,38+Math.sin(praiaViva_a)*34);
+   praiaViva_heli.rotation.y=-praiaViva_a-Math.PI/2;
+   praiaViva_rotor.rotation.y=praiaViva_t*28;
+   praiaViva_heliLight.visible=Math.sin(praiaViva_t*7)>0;
+ });
+ var praiaViva_ship=new ut;Ot.add(praiaViva_ship);
+ cbox(praiaViva_ship,46,4.5,8,cmat(0x334155,0x111827,{rough:.6,metal:.2}),0,1.6,0,0,false);
+ cbox(praiaViva_ship,8,9,7,cmat(0xf8fafc,0x94a3b8),-17,7.5,0,0,false);
+ [0xdc2626,0x2563eb,0x22c55e,0xf59e0b,0x7c3aed].forEach(function(praiaViva_cc,praiaViva_i){
+   cbox(praiaViva_ship,6.4,3,6.6,cmat(praiaViva_cc,praiaViva_cc,{rough:.7}),-6+praiaViva_i*6.8,5.4,0,0,false);
+ });
+ praiaViva_ship.position.set(-95,0,148);
+ var praiaViva_sailors=[];
+ for(var praiaViva_sb=0;praiaViva_sb<6;praiaViva_sb++){
+   var praiaViva_sg=new ut;Ot.add(praiaViva_sg);
+   cbox(praiaViva_sg,5,.8,1.6,cmat(cpick([0xf8fafc,0x2563eb,0xdc2626]),0x334155),0,.4,0,0,false);
+   ccyl(praiaViva_sg,.07,.09,5,cmat(0x8a6d3b,0x3f2d1d),.3,2.9,0,7);
+   var praiaViva_sail=cplane(praiaViva_sg,3,3.8,sailMat,-1,3,0,0,0,.1);praiaViva_sail.castShadow=false;
+   praiaViva_sailors.push({g:praiaViva_sg,x:crr(-190,190),z:crr(78,118),dir:praiaViva_sb%2?1:-1,speed:crr(2.2,4),ph:crnd()*6.28});
+ }
+ praiaViva_anim.push(function(praiaViva_t,praiaViva_step){
+   praiaViva_ship.position.x+=praiaViva_step*3.2;
+   if(praiaViva_ship.position.x>300)praiaViva_ship.position.x=-300;
+   praiaViva_ship.position.y=Math.sin(praiaViva_t*.5)*.25;
+   praiaViva_sailors.forEach(function(praiaViva_b){
+     praiaViva_b.x+=praiaViva_b.dir*praiaViva_b.speed*praiaViva_step;
+     if(praiaViva_b.x>260)praiaViva_b.x=-260;if(praiaViva_b.x<-260)praiaViva_b.x=260;
+     praiaViva_b.g.position.set(praiaViva_b.x,Math.sin(praiaViva_t*1.2+praiaViva_b.ph)*.18,praiaViva_b.z);
+     praiaViva_b.g.rotation.y=praiaViva_b.dir>0?0:Math.PI;
+     praiaViva_b.g.rotation.z=Math.sin(praiaViva_t+praiaViva_b.ph)*.05;
+   });
+ });
+ [-17,13].forEach(function(praiaViva_bx,praiaViva_bi){
+   ccyl(Ot,.05,.06,2.1,cmat(0xf8fafc,0x94a3b8),praiaViva_bx,1,38,7);
+   ccyl(Ot,.08,1.7,.6,cmat(praiaViva_bi?0x06b6d4:0xec4899,0x334155,{rough:.75}),praiaViva_bx,2.2,38,10,true);
+   cbox(Ot,2.6,.08,1.2,cmat(praiaViva_bi?0xf59e0b:0x22c55e,0x334155),praiaViva_bx,.06,39.6,.4);
+ });
+ window.__praiaVivaAnim=function(praiaViva_t,praiaViva_step){
+   praiaViva_anim.forEach(function(praiaViva_fn){praiaViva_fn(praiaViva_t,praiaViva_step)});
+ };
+})();
 
 function setCityMode(day){cityDay=day;
  skyMat.map=day?skyDayTex:skyNightTex;skyMat.needsUpdate=true;
  Ot.background=new ke(day?0x87c7ec:0x05081a);
- Ot.fog.color.set(day?0xcfeaf7:0x05081a);Ot.fog.near=day?190:170;Ot.fog.far=day?560:470;
+ Ot.fog.color.set(day?0xcfeaf7:0x05081a);Ot.fog.near=day?260:220;Ot.fog.far=day?1150:900;
  if(hemiLight){hemiLight.color.set(day?0xbfe6ff:0x8fb8ff);hemiLight.groundColor.set(day?0xe8d9ae:0x1a2440);
   hemiLight.intensity=day?1.05:.85}
  Yn.color.set(day?0xfff2cf:0xcfe0ff);Yn.intensity=day?2.65:1.5;
@@ -4308,28 +4657,29 @@ if(dayNightBtn)dayNightBtn.addEventListener("click",function(){setCityMode(!city
 window.__cityAnim=function(t,dt){
  var step=us?dt*.18:dt;
  cars.forEach(function(c){
-  if(c.vertical){c.z+=c.dir*c.speed*step;
+  if(c.vertical){c.z+=c.cz_dir*c.speed*step;
    if(c.z>avenueZ(c.x)+4)c.z=-86;if(c.z<-88)c.z=avenueZ(c.x)+2;
-   c.g.position.set(c.x,0,c.z);c.g.rotation.y=c.dir>0?-Math.PI/2:Math.PI/2}
-  else{c.x+=c.dir*c.speed*step;if(c.x>148)c.x=-148;if(c.x<-148)c.x=148;
+   c.g.position.set(c.x,0,c.z);c.g.rotation.y=c.cz_dir>0?-Math.PI/2:Math.PI/2}
+  else{c.x+=c.cz_dir*c.speed*step;if(c.x>215)c.x=-215;if(c.x<-215)c.x=215;
    c.g.position.set(c.x,0,avenueZ(c.x)+c.lane);
-   c.g.rotation.y=-Math.atan(shoreSlope(c.x))+(c.dir<0?Math.PI:0)}});
+   c.g.rotation.y=-Math.atan(shoreSlope(c.x))+(c.cz_dir<0?Math.PI:0)}});
  foamSegs.forEach(function(f){f.m.position.z=shoreZ(f.x)+f.off+Math.sin(t*1.35+f.ph)*.55});
  waves.forEach(function(w){w.m.position.x=w.x+Math.sin(t*.65+w.ph)*1.7});
  foamMatA.opacity=.82+Math.sin(t*1.8)*.12;foamMatB.opacity=.5+Math.sin(t*1.8+1.2)*.14;
  sparkMat.size=cityDay?1+Math.sin(t*3.2)*.22:.75;
  boats.forEach(function(b){b.g.position.y=b.y+Math.sin(t*1.25+b.ph)*b.amp;
   b.g.rotation.z=Math.sin(t*.95+b.ph)*.055;b.g.rotation.x=Math.cos(t*.8+b.ph)*.035});
- walkers.forEach(function(w){w.x+=w.dir*w.speed*step;
-  if(w.x>140){w.x=140;w.dir=-1}if(w.x<-140){w.x=-140;w.dir=1}
+ walkers.forEach(function(w){w.x+=w.cz_dir*w.speed*step;
+  if(w.x>210){w.x=210;w.cz_dir=-1}if(w.x<-210){w.x=-210;w.cz_dir=1}
   w.g.position.set(w.x,Math.abs(Math.sin(t*5+w.ph))*.07,sidewalkZ(w.x)+w.lane);
-  w.g.rotation.y=-Math.atan(shoreSlope(w.x))+(w.dir<0?Math.PI:0)});
- clouds.forEach(function(c){c.g.position.x+=c.speed*step;if(c.g.position.x>225)c.g.position.x=-225});
+  w.g.rotation.y=-Math.atan(shoreSlope(w.x))+(w.cz_dir<0?Math.PI:0)});
+ clouds.forEach(function(c){c.g.position.x+=c.speed*step;if(c.g.position.x>420)c.g.position.x=-420});
+ if(window.__praiaVivaAnim)window.__praiaVivaAnim(t,step);
  if(planeWait>0){planeWait-=step;plane.visible=false}
  else{plane.visible=true;plane.position.x+=step*18;plane.position.y=84+Math.sin(t*.8)*1.3;
   plane.position.z=82+Math.sin(t*.22)*7;
   planeLights.forEach(function(s,li){s.visible=Math.sin(t*6+li*2)>-.25});
-  if(plane.position.x>215){plane.position.x=-215;planeWait=ct(14,30)}}};
+  if(plane.position.x>215){plane.position.x=-215;planeWait=ct(3,8)}}};
 }
 function is(i,e,t,n,s=!1){let r=new ut;r.position.set(e,0,t),i.add(r),me(3.4,.16,1.5,7031343,0,1.06,0,r),[[-1.55,-.6],[1.55,-.6],[-1.55,.6],[1.55,.6]].forEach(c=>me(.14,1.05,.14,3942940,c[0],.52,c[1],r));let o=2;for(let c=0;c<o;c++){let h=(c-(o-1)/2)*1.55,d=me(1.45,.92,.09,659234,h,1.78,-.42,r);d.rotation.y=(c?-1:1)*.16;let f=Qo(1.32,.8,yi[(n+c)%yi.length]);f.position.set(h,1.78,-.36),f.rotation.y=d.rotation.y,r.add(f),me(.12,.5,.12,2239044,h,1.28,-.42,r)}me(1.5,.07,.5,1778498,0,1.18,.28,r);for(let c=0;c<10;c++)me(.11,.05,.09,vt(3900150,.7),-.62+c*.14,1.23,.28,r,!1);me(.34,.1,.5,1120566,1.05,1.19,.3,r),it(.14,.11,.3,16102724,-1.35,1.3,.35,r);let a=new ut;a.position.set(0,0,1.25),r.add(a),me(1,.16,.95,2569055,0,.72,0,a);let l=me(1,1.25,.16,2569055,0,1.45,.48,a);return l.rotation.x=.1,it(.09,.09,.65,3753582,0,.36,0,a),it(.42,.48,.1,3753582,0,.06,0,a),r}function In(i,e,t,n=1){it(.34*n,.26*n,.55*n,10111535,e,.28*n,t,i),Ut(.55*n,2062925,e,1.05*n,t,i),Ut(.4*n,2597727,e+.35*n,.85*n,t+.15,i),Ut(.36*n,1731392,e-.35*n,.9*n,t-.1,i)}function uh(i,e,t){me(.18,2.5,1.7,4863009,e,1.25,t,i);let n=[15680580,3900150,2278750,16096779,11032055,15485081];for(let s=0;s<3;s++){me(.5,.1,1.7,7031343,e+.2,.55+s*.75,t,i);for(let r=0;r<6;r++)me(.34,ct(.42,.6),.16,hs(n),e+.2,.85+s*.75,t-.65+r*.24,i)}}function Bs(i,e,t){it(.05,.05,2.2,3753582,e,1.1,t,i);let n=it(.34,.5,.55,vt(16761722,1.15),e,2.35,t,i);n.castShadow=!1}function Wo(i,e,t,n){me(1.5,2.7,.9,1317946,e,1.35,t,i);for(let s=0;s<6;s++){me(1.3,.3,.06,1976917,e,.45+s*.42,t+.48,i,!1);for(let r=0;r<4;r++)me(.09,.09,.05,vt(hs([2287265,16102724,3718648]),1.6),e-.5+r*.3,.45+s*.42,t+.53,i,!1)}}function gi(i,e,t,n,s,r){me(s+.18,s*.58+.18,.14,659234,e,t,n,i);let o=Qo(s,s*.58,yi[r%yi.length]);o.position.set(e,t,n+.09),i.add(o)}function ss(i,e,t,n=3.4,s=8141549,r=0){let o=new ut;return o.position.set(e,0,t),o.rotation.y=r,i.add(o),me(n,.65,1.25,s,0,.5,0,o),me(n,1,.35,s,0,1.05,.52,o),me(.4,.85,1.25,s,-n/2+.2,.75,0,o),me(.4,.85,1.25,s,n/2-.2,.75,0,o),o}var la=null,Hs=null;function t0(i){let e=vi(9417983,.35,.7);for(let o=-11.6;o<=11.6;o+=1.45)it(.05,.05,1.05,e,o,.52,4.85,i,8);me(23.6,.09,.09,e,0,1.06,4.85,i),me(23.6,.07,.07,e,0,.58,4.85,i),me(6.4,.55,4.2,1400437,5.5,.28,1.8,i),la=me(5.9,.16,3.7,new ui({color:2275558,transparent:!0,opacity:.82,roughness:.15,metalness:.1,emissive:678522,emissiveIntensity:.5}),5.5,.58,1.8,i,!1);let t=new ut;t.position.set(-7.5,0,1.6),i.add(t),me(3.9,.28,2.1,1332013,0,.95,0,t),me(4.15,.2,2.35,5978658,0,.78,0,t),[[-1.85,-.95],[1.85,-.95],[-1.85,.95],[1.85,.95]].forEach(o=>me(.22,.8,.22,3942940,o[0],.4,o[1],t)),[16777215,15680580,16436245,3900150,1118481,16347926].forEach((o,a)=>Ut(.14,o,-1.2+a*.42,1.2,a%2?.4:-.35,t)),[[-1.95,-1.05],[0,-1.05],[1.95,-1.05],[-1.95,1.05],[0,1.05],[1.95,1.05]].forEach(o=>it(.17,.17,.1,657930,o[0],1.1,o[1],t));let s=document.createElement("canvas");s.width=256,s.height=150,Hs={cv:s,ctx:s.getContext("2d"),tex:new Qi(s)},Hs.tex.colorSpace=ot,me(3.7,2.2,.16,659234,-1.5,1.95,-4.55,i);let r=Qo(3.5,2.02,Hs.tex);r.position.set(-1.5,1.95,-4.45),i.add(r),ss(i,-1.5,2.9,4.2,7153881,Math.PI),me(4.4,1.25,1.1,5978658,-5,.62,-3.6,i),me(4.6,.14,1.3,9067059,-5,1.32,-3.6,i);for(let o=0;o<7;o++)it(.11,.13,ct(.5,.8),hs([2278750,16096779,3718648,15680580]),-6.8+o*.6,1.7,-3.85,i,10);[-6.2,-5,-3.8].forEach(o=>{it(.34,.34,.14,10033947,o,.95,-2.55,i),it(.06,.06,.9,3753582,o,.45,-2.55,i)}),me(3.4,.14,1.7,2042167,2.2,.08,-2.9,i),it(.06,.06,2.6,13751771,2.2,1.15,-2.9,i).rotation.z=Math.PI/2,[-1.15,1.15].forEach(o=>{it(.52,.52,.22,1120295,2.2+o,1.15,-2.9,i).rotation.z=Math.PI/2,it(.38,.38,.2,3621201,2.2+o*.88,1.15,-2.9,i).rotation.z=Math.PI/2}),me(.12,1.15,.12,4937059,1.35,.57,-2.9,i),me(.12,1.15,.12,4937059,3.05,.57,-2.9,i);for(let o=0;o<16;o++){let a=-11+o*1.47,l=3.05-Math.sin(o/15*Math.PI)*.45;Ut(.11,vt(o%2?16767370:8246268,1.7),a,l,4.6,i).castShadow=!1}me(.12,3.1,.12,e,-11,1.55,4.6,i),me(.12,3.1,.12,e,11,1.55,4.6,i),In(i,-10.6,-3.6,1.25),In(i,9.2,-3.8,1.1),ss(i,-9.3,3.4,2.6,1013358,Math.PI)}function n0(i){let{ctx:e,cv:t}=Hs,n=t.width,s=t.height;e.fillStyle="#15803d",e.fillRect(0,0,n,s),e.fillStyle="#16a34a";for(let a=0;a<6;a+=2)e.fillRect(a*n/6,0,n/6,s);e.strokeStyle="rgba(255,255,255,.85)",e.lineWidth=3,e.strokeRect(10,10,n-20,s-20),e.beginPath(),e.moveTo(n/2,10),e.lineTo(n/2,s-10),e.stroke(),e.beginPath(),e.arc(n/2,s/2,26,0,7),e.stroke();let r=n/2+Math.sin(i*.9)*80,o=s/2+Math.cos(i*1.3)*38;for(let a=0;a<8;a++){let l=30+a*28+Math.sin(i+a)*7,c=34+a%3*42;e.fillStyle=a%2?"#facc15":"#2563eb",e.beginPath(),e.arc(l,c,7,0,7),e.fill()}e.fillStyle="#fff",e.beginPath(),e.arc(r,o,6,0,7),e.fill(),e.fillStyle="rgba(0,0,0,.55)",e.fillRect(8,8,86,24),e.fillStyle="#fff",e.font="bold 15px monospace",e.fillText("FUTEBOL",16,25),Hs.tex.needsUpdate=!0}var gh={};fh.forEach((i,e)=>{let t=new ut;t.position.y=Ht(i.n),t.userData.floor=i.n,Ot.add(t),gh[i.n]=t,me(Fs,.34,mi,i.floor,0,-.17,0,t),me(Fs,.1,.16,vt(3003583,.85),0,-.05,mi/2+.02,t,!1),i.kind==="terrace"?(me(Fs,.55,.3,i.wall,0,.27,-mi/2,t),me(.3,.55,mi,i.wall,-Fs/2,.27,0,t),me(.3,.55,mi,i.wall,Fs/2,.27,0,t)):(me(Fs,qt,.3,i.wall,0,qt/2,-mi/2,t),me(.3,qt,mi,i.wall,-Fs/2,qt/2,0,t),me(Fs,.28,mi,1317949,0,qt+.05,0,t).userData.teto=1,(()=>{for(let r=0;r<5;r++)me(2.5,1.7,.08,vt(2575226,.55),-8.8+r*4.4,2.15,-mi/2+.2,t,!1)})());let n=Jo(i.n+" \xB7 "+i.name,"","#f5b544");n.scale.set(5.6,1.4,1),n.position.set(-8.6,i.kind==="terrace"?1.75:2.95,mi/2+.4),t.add(n);let s=e%yi.length;if(i.kind==="terrace")t0(t);else if(i.kind==="lobby"){me(6.5,1.3,1.4,5978658,-3,.65,-1.6,t);let r=Jo("PR\xC9DIO DE BOTS","demo \xB7 dry-run","#2dd4bf");r.position.set(-3,2.7,-4.4),t.add(r),ss(t,-7.5,2.6,3.6,1400437,Math.PI),ss(t,1.5,2.6,3.6,1400437,Math.PI),In(t,-10.4,3.4,1.3),In(t,5.6,3.4,1.3),Bs(t,-9.6,-3.4)}else if(i.kind==="vault"){for(let o=0;o<13;o++)it(.07,.07,qt-.4,10265519,-8.5+o*1.25,(qt-.4)/2,3.6,t,8);me(15.6,.18,.18,7041664,-1,3,3.6,t),me(15.6,.18,.18,7041664,-1,.25,3.6,t);let r=Ut(.42,vt(16102724,.9),-1,1.6,3.85,t);is(t,-2,-1.2,s),gi(t,4.6,2.1,-4.6,3.4,s+2),In(t,-10.2,-3.4)}else i.kind==="servers"?(Wo(t,-8.6,-3.6,e),Wo(t,-6.4,-3.6,e+1),Wo(t,4.4,-3.6,e+2),is(t,-2,-1.2,s),gi(t,1.8,2.15,-4.6,3.6,s+1),Bs(t,-10.3,2.8),In(t,7,-3.6)):i.kind==="screens"||i.kind==="lab"?(gi(t,-6.8,2.05,-4.6,4.6,s),gi(t,-1.4,2.05,-4.6,4.6,s+2),gi(t,4,2.05,-4.6,4.2,s+4),is(t,-2,-.9,s+1),uh(t,-11.2,1.6),In(t,7.2,3.2),Bs(t,6.4,-3.4)):i.kind==="lounge"?(ss(t,-6,2.4,4.4,3359061,Math.PI),ss(t,.5,2.4,4.4,3359061,Math.PI),is(t,-2,-1.2,s),gi(t,4.4,2.1,-4.6,3.6,s+3),In(t,-10.4,-3.4,1.2),Bs(t,6.8,2.8)):(is(t,i.kind==="office2"?-5.5:-2,-1.2,s),i.kind==="office2"&&is(t,1.5,-1.2,s+2),[3,5,6,15].includes(i.n)&&is(t,2.5,-1.2,s+3),gi(t,i.kind==="office2"?5.2:3.6,2.15,-4.6,3.8,s+1),uh(t,-11.2,1.4),In(t,7.4,3.3),Bs(t,-9.8,-3.5),me(1.7,1.15,.08,9067059,6.9,2.1,-4.78,t,!1),me(1.45,.9,.09,vt(3718648,.35),6.9,2.1,-4.72,t,!1))});{me(.5,qt*16,.5,2766704,xi-1.85,qt*8,-2.2),me(.5,qt*16,.5,2766704,xi+1.85,qt*8,-2.2),me(4.2,.6,4.6,2766704,xi,qt*16+.4,0);let e=new ut;Ot.add(e),pe.mesh=e,me(3.3,.22,3.6,3753582,0,.11,0,e),me(3.3,.22,3.6,3753582,0,3.05,0,e),me(.16,3,3.6,2569055,-1.6,1.55,0,e),me(.16,3,3.6,2569055,1.6,1.55,0,e),me(3.3,3,.16,1911378,0,1.55,-1.75,e),me(3,.5,.1,vt(16767370,1.3),0,2.72,1.78,e,!1),pe.doorL=me(1.5,2.9,.1,new ui({color:8246268,transparent:!0,opacity:.4,roughness:.2}),-.78,1.5,1.78,e,!1),pe.doorR=me(1.5,2.9,.1,pe.doorL.material,.78,1.5,1.78,e,!1)}function i0(i){let e=new ut;Ot.add(e),i.mesh=e;let t=new ut;e.add(t),i.body=t;let n=vi(i.color,.45,.35),s=vi(1778498,.6,.3);i.legL=new ut,i.legL.position.set(-.24,.95,0),t.add(i.legL),i.legR=new ut,i.legR.position.set(.24,.95,0),t.add(i.legR),[i.legL,i.legR].forEach(d=>{it(.17,.2,.85,s,0,-.45,0,d),me(.34,.16,.55,n,0,-.9,.1,d)});let r=it(.52,.66,1.05,n,0,1.5,0,t,18);Ut(.52,n,0,2.02,0,t).scale.y=.62,me(.62,.5,.14,vt(959977,.8),0,1.55,.55,t,!1),it(.3,.38,.3,s,0,.98,0,t);function o(d){let f=new ut;f.position.set(.62*d,1.92,0),t.add(f),Ut(.26,n,0,0,0,f),it(.15,.13,.78,n,0,-.42,0,f);let m=new ut;return m.position.set(0,-.82,0),f.add(m),it(.12,.11,.68,s,0,-.32,0,m),Ut(.17,s,0,-.72,0,m),{sh:f,el:m}}i.armL=o(-1),i.armR=o(1);let a=new ut;if(a.position.set(0,2.62,0),t.add(a),i.head=a,Ut(.52,vi(15265532,.35,.2),0,.1,0,a).scale.set(1,.94,.96),me(.78,.4,.3,vt(401454,.4),0,.14,.36,a,!1),Ut(.085,vt(2287265,2.2),-.19,.17,.52,a).castShadow=!1,Ut(.085,vt(2287265,2.2),.19,.17,.52,a).castShadow=!1,it(.035,.035,.5,s,0,.78,0,a,8),Ut(.11,vt(i.color,1.8),0,1.06,0,a).castShadow=!1,it(.16,.16,.12,n,-.54,.12,0,a).rotation.z=Math.PI/2,it(.16,.16,.12,n,.54,.12,0,a).rotation.z=Math.PI/2,i.human){it(.4,.46,.3,vt(16102724,.85),0,.68,0,a);for(let d=0;d<5;d++){let f=d/5*Math.PI*2;Ut(.1,vt(16771496,1.4),Math.cos(f)*.4,.9,Math.sin(f)*.4,a).castShadow=!1}}let c=new wt(new Jr(.85,20),new ci({color:0,transparent:!0,opacity:.34,depthWrite:!1}));c.rotation.x=-Math.PI/2,c.position.y=.03,e.add(c),i.blob=c,e.traverse(d=>{d.userData.robotId=i.id});let h=document.createElement("button");h.type="button",h.className="tag",h.style.setProperty("--rc","#"+i.color.toString(16).padStart(6,"0")),h.addEventListener("click",()=>_h(i)),Qg.appendChild(h),i.tag=h}Mi.forEach(i0);
 {let star=new ut;star.position.set(6.8,Ht(16)+4.6,-1.5);Ot.add(star);
@@ -4363,7 +4713,7 @@ border-right:2px solid var(--rc,#2dd4bf);border-bottom:2px solid var(--rc,#2dd4b
 <script>
 (function(){
 "use strict";
-var ROSTER=[
+var ROSTER=[{name:"Camila",shift:"07:30\u201316:30",start:450,end:990,lunch:"12:00\u201313:00",lunchStart:720,lunchEnd:780,off:"domingo",trait:"recepcionista acolhedora",likes:"atender bem e praia no fim de semana",lines:["Bom dia! Seja bem-vindo ao Grupo Irm\u00e3os Nascimento.","J\u00e1 aviso a Nat\u00e1lia que voc\u00ea chegou.","Na pausa eu des\u00e7o para ver o mar."]},{name:"Jorge",shift:"06:00\u201318:00 (12x36)",start:360,end:1080,lunch:"12:30\u201313:30",lunchStart:750,lunchEnd:810,off:"rod\u00edzio 12x36",trait:"seguran\u00e7a atento e cordial",likes:"ronda tranquila e \u00e1gua de coco",lines:["Bom dia, pode entrar. Identifica\u00e7\u00e3o rapidinha?","Portaria conferida, tudo em ordem.","Na folga, banho de mar aqui na frente."]},
  {name:"Pegasus",shift:"08:00–17:30",start:480,end:1050,lunch:"12:10–12:50",lunchStart:730,lunchEnd:770,off:"sábado",trait:"focada e metódica",likes:"café e revisar o plano",lines:["Plano revisado. Sem pressa, sem inventar entrada.","Se o WIN lateralizar, eu espero. Simples assim.","Café primeiro, checklist depois."]},
  {name:"Bento",shift:"08:30–17:00",start:510,end:1020,lunch:"12:00–12:40",lunchStart:720,lunchEnd:760,off:"domingo",trait:"calmo, fã de futebol",likes:"TV e sinuca",lines:["Dólar sem direção? Melhor ver o jogo um pouco.","Na volta eu confiro o calendário de novo.","Quem topa uma sinuca rápida?"]},
  {name:"Theo",shift:"09:00–18:00",start:540,end:1080,lunch:"12:30–13:10",lunchStart:750,lunchEnd:790,off:"quarta",trait:"brincalhão da sinuca",likes:"sinuca e drink sem álcool",lines:["Espelho bom é espelho sem atraso.","Uma partida de sinuca e já volto.","Se o veto barrar, eu nem reclamo."]},
@@ -4551,8 +4901,8 @@ function render(){
  var seal=monitor.querySelector("#bmSeal");seal.textContent=F.source;
  seal.classList.toggle("real",F.source.indexOf("SIMULADO")!==0);
  var sign=r.pts>=0?"+":"";
- monitor.querySelector("#bmLive").textContent=fakeBot.pos?
-   current.name+" · "+asset+" "+fakeBot.pos+" "+sign+Math.round(r.pts)+" "+F.assets[asset].unit+" · "+sign+r.r.toFixed(2).replace(".",",")+"R":
+ monitor.querySelector("#bmLive").textContent=r.side?
+   current.name+" · "+asset+" "+r.side+" "+sign+Math.round(r.pts)+" "+F.assets[asset].unit+" · "+sign+r.r.toFixed(2).replace(".",",")+"R":
    current.name+" · "+asset+" "+F.fmt(asset,feed.tick.last)+" · sem posição agora";
  monitor.querySelector("#bmLive").style.color=r.pts>=0?"var(--green)":"var(--red)";
  monitor.querySelector("#bmMap").innerHTML="<b>Mapa:</b> "+current.name+" → "+asset+" → "+info.market+" → "+info.platform+" → conta "+info.account+" · fase: "+info.phase+" · risco isolado por conta · kill switch do bot e geral";
@@ -4886,7 +5236,7 @@ if(feedPanel&&!$("dashPanel")){
  '<button type="button" data-dash="semana">Fechamento da semana</button>'+
  '<button type="button" data-dash="mes">Mês</button></div>'+
  '<div id="dashBody"></div>'+
- '<div class="dash-controls"><span class="dash-note">Histórico diário salvo neste aparelho (localStorage), no formato que a ponte MT5 vai alimentar:</span>'+
+ '<div class="dash-controls"><span class="dash-note" id="dashNote">Histórico diário salvo neste aparelho (localStorage), no formato que a ponte MT5 vai alimentar:</span>'+
  '<button type="button" id="dashExportJson">Exportar JSON</button>'+
  '<button type="button" id="dashExportCsv">Exportar CSV</button></div>';
  feedPanel.parentNode.insertBefore(sec,feedPanel);
@@ -4896,6 +5246,196 @@ if(feedPanel&&!$("dashPanel")){
   hud.insertBefore(b,hud.firstChild)}
 }
 var view="hoje",selectedBot="PREDIO";
+/* Dashboard do backend local: Hoje/Semana/Mês (e evolução via mês) vêm de
+   GET /api/dashboard?period=hoje|semana|mes quando o feed está fresco.
+   Sem backend, segue o histórico simulado local, rotulado. */
+var predio_dashCache={},predio_dashLoading={},predio_dashWasConnected=false,
+ predio_dashFailedAt=0;
+var predio_botNameById={iris:"Pegasus",pegasus:"Pegasus",bento:"Bento",theo:"Theo",
+ lia:"Lia",otto:"Otto",fefa:"Fefa",dora:"Dora",natalia:"Natália"};
+function predio_dashConnected(){
+ return !!(window.__PredioFeed&&window.__PredioFeed.backend&&
+  window.__PredioFeed.backend.connected);
+}
+function predio_dashPeriod(){
+ return view==="semana"?"semana":view==="mes"?"mes":
+  view==="evolucao"?"mes":"hoje";
+}
+function predio_normDashRecords(predio_data){
+ if(!predio_data||typeof predio_data!=="object")return[];
+ var predio_raw=predio_data.records||predio_data.daily||predio_data.rows||
+  predio_data.bots||predio_data.ranking||predio_data.results||[];
+ if(!Array.isArray(predio_raw))return[];
+ var predio_out=[];
+ predio_raw.forEach(function(predio_item){
+  if(!predio_item)return;
+  var predio_botRaw=String(predio_item.bot||predio_item.name||predio_item.id||"");
+  var predio_bot=predio_botNameById[predio_botRaw.toLowerCase()]||predio_botRaw;
+  if(!predio_bot)return;
+  var predio_trades=Number(predio_item.trades!==undefined?predio_item.trades:
+   (predio_item.operations!==undefined?predio_item.operations:predio_item.ops))||0;
+  var predio_wins=Number(predio_item.wins);
+  if(!isFinite(predio_wins)){
+   var predio_wr=Number(predio_item.winRate);
+   predio_wins=isFinite(predio_wr)?Math.round(predio_trades*(predio_wr>1?predio_wr/100:predio_wr)):0;
+  }
+  var predio_r=Number(predio_item.resultR!==undefined?predio_item.resultR:
+   (predio_item.r!==undefined?predio_item.r:
+   (predio_item.pnlR!==undefined?predio_item.pnlR:predio_item.result)))||0;
+  predio_out.push({date:predio_item.date||null,bot:predio_bot,
+   asset:predio_item.asset||predio_item.symbol||"WIN",
+   account:predio_item.account||"backend local",
+   trades:predio_trades,wins:predio_wins,resultR:+predio_r.toFixed(2),
+   resultPct:+(Number(predio_item.resultPct)||0).toFixed(2),
+   drawdownR:+(Number(predio_item.drawdownR!==undefined?predio_item.drawdownR:
+    predio_item.ddR)||0).toFixed(2),source:"MT5 DEMO"});
+ });
+ return predio_out;
+}
+function predio_fetchDash(predio_period){
+ if(predio_dashLoading[predio_period]||!window.fetch)return;
+ predio_dashLoading[predio_period]=true;
+ var predio_ctrl=window.AbortController?new AbortController():null;
+ var predio_timer=predio_ctrl?setTimeout(function(){predio_ctrl.abort()},6000):null;
+ fetch("http://127.0.0.1:8765/api/dashboard?period="+predio_period,
+  {cache:"no-store",signal:predio_ctrl?predio_ctrl.signal:undefined})
+ .then(function(predio_resp){
+  if(predio_timer)clearTimeout(predio_timer);
+  if(!predio_resp.ok)throw new Error("http "+predio_resp.status);
+  return predio_resp.json();
+ })
+ .then(function(predio_data){
+  predio_dashCache[predio_period]={at:Date.now(),data:predio_data,
+   records:predio_normDashRecords(predio_data)};
+  predio_dashLoading[predio_period]=false;render();
+ })
+ .catch(function(){
+  predio_dashLoading[predio_period]=false;predio_dashFailedAt=Date.now();
+  render();
+ });
+}
+function predio_dashTable(predio_list,predio_title){
+ var predio_known={};OPERATORS.forEach(function(predio_op){predio_known[predio_op.bot]=1});
+ var predio_extra=predio_list.filter(function(predio_rec){return!predio_known[predio_rec.bot]});
+ var predio_html=botTable(predio_list,predio_title);
+ if(predio_extra.length){
+  predio_html+='<p class="dash-note">Também no backend: '+predio_extra.map(
+   function(predio_rec){return predio_rec.bot+" "+fmtR(predio_rec.resultR)}).join(" · ")+"</p>";
+ }
+ return predio_html;
+}
+function predio_renderBackend(predio_period,predio_entry){
+ var predio_list=predio_entry.records.slice();
+ var predio_totalsRaw=predio_entry.data.totals||predio_entry.data.total||
+  predio_entry.data.summary||null;
+ if(view==="hoje"){
+  var predio_ds={};predio_list.forEach(function(predio_rec){
+   if(predio_rec.date)predio_ds[predio_rec.date]=1});
+  var predio_dates=Object.keys(predio_ds).sort();
+  if(predio_dates.length){
+   var predio_today=predio_dates[predio_dates.length-1];
+   predio_list=predio_list.filter(function(predio_rec){
+    return predio_rec.date===predio_today});
+  }
+ }
+ var predio_total=agg(predio_list);
+ if(predio_totalsRaw&&typeof predio_totalsRaw.resultR==="number")
+  predio_total.resultR=+predio_totalsRaw.resultR.toFixed(2);
+ var predio_best=predio_list.slice().sort(function(predio_a,predio_b){
+  return predio_b.resultR-predio_a.resultR})[0];
+ var predio_label=view==="hoje"?"Prédio hoje (backend)":
+  view==="semana"?"Prédio na semana (backend)":
+  view==="mes"?"Prédio no mês (backend)":"Prédio no período (backend)";
+ if(view==="evolucao"){
+  var predio_byDate={};
+  predio_list.forEach(function(predio_rec){
+   if(!predio_rec.date)return;
+   if(selectedBot!=="PREDIO"&&predio_rec.bot!==selectedBot)return;
+   if(!predio_byDate[predio_rec.date])predio_byDate[predio_rec.date]={date:predio_rec.date,resultR:0,trades:0};
+   predio_byDate[predio_rec.date].resultR+=predio_rec.resultR;
+   predio_byDate[predio_rec.date].trades+=predio_rec.trades;
+  });
+  var predio_series=Object.keys(predio_byDate).sort().map(function(predio_d){
+   return predio_byDate[predio_d]});
+  var predio_opts='<option value="PREDIO"'+(selectedBot==="PREDIO"?" selected":"")+'>Prédio inteiro</option>'+
+   OPERATORS.map(function(predio_op){return '<option value="'+predio_op.bot+'"'+
+    (selectedBot===predio_op.bot?" selected":"")+'>'+predio_op.bot+" · "+predio_op.asset+"</option>"}).join("");
+  return '<div class="dash-controls"><label for="dashBotSel"><b>Ver evolução de:</b></label>'+
+   '<select id="dashBotSel">'+predio_opts+'</select></div>'+
+   (predio_series.length?'<canvas id="dashCanvas" aria-label="Gráfico de evolução diária do backend"></canvas>':
+    '<p class="dash-note">Backend conectado, mas ainda sem série diária neste período.</p>')+
+   '<div class="dash-kpis">'+
+   kpi("Acumulado no período (backend)",fmtR(predio_total.resultR),
+    fmtPct(predio_total.resultPct)+" do capital",cls(predio_total.resultR))+
+   kpi("Operações",predio_total.trades,predio_total.winRate+"% de assertividade no período")+
+   kpi("Drawdown",predio_total.drawdownR.toFixed(2).replace(".",",")+"R","maior distância do topo")+
+   kpi("Fonte","MT5 DEMO","backend local · /api/dashboard?period="+predio_period)+"</div>"+
+   '<p class="dash-note">Barras por pregão e acumulado vindos do backend local (conta demo). Sem garantia de resultado.</p>';
+ }
+ return '<div class="dash-kpis">'+
+  kpi(predio_label,fmtR(predio_total.resultR),
+   fmtPct(predio_total.resultPct)+" do capital",cls(predio_total.resultR))+
+  kpi("Operações",predio_total.trades,
+   predio_total.wins+" vencedoras · "+predio_total.winRate+"% de assertividade")+
+  kpi("Melhor bot",predio_best?predio_best.bot:"—",
+   predio_best?fmtR(predio_best.resultR)+" · "+predio_best.trades+" operações":"sem operações",
+   predio_best?cls(predio_best.resultR):"")+
+  kpi("Fonte","MT5 DEMO","backend local · /api/dashboard?period="+predio_period)+"</div>"+
+  "<h3>Ranking do período, bot a bot (backend)</h3>"+
+  predio_dashTable(predio_list,"Resultado do backend por bot")+
+  '<p class="dash-note">Números da conta demo via backend local, em R e % aproximado do capital. Promoção ou rebaixamento só com decisão do Hobson, sem garantia.</p>';
+}
+function predio_drawBackendEvolution(predio_entry){
+ var predio_cv=$("dashCanvas");if(!predio_cv)return;
+ var predio_byDate={};
+ predio_entry.records.forEach(function(predio_rec){
+  if(!predio_rec.date)return;
+  if(selectedBot!=="PREDIO"&&predio_rec.bot!==selectedBot)return;
+  if(!predio_byDate[predio_rec.date])predio_byDate[predio_rec.date]={date:predio_rec.date,resultR:0};
+  predio_byDate[predio_rec.date].resultR+=predio_rec.resultR;
+ });
+ var predio_series=Object.keys(predio_byDate).sort().map(function(predio_d){
+  return predio_byDate[predio_d]});
+ if(!predio_series.length)return;
+ var predio_dpr=Math.min(2,window.devicePixelRatio||1),
+     predio_w=predio_cv.clientWidth,predio_h=predio_cv.clientHeight;
+ predio_cv.width=predio_w*predio_dpr;predio_cv.height=predio_h*predio_dpr;
+ var predio_ctx=predio_cv.getContext("2d");predio_ctx.scale(predio_dpr,predio_dpr);
+ var predio_cum=0,predio_cums=predio_series.map(function(predio_p){
+  predio_cum+=predio_p.resultR;return predio_cum});
+ var predio_maxV=Math.max.apply(null,predio_series.map(function(predio_p){
+  return Math.abs(predio_p.resultR)}).concat([1]));
+ var predio_maxC=Math.max.apply(null,predio_cums.map(Math.abs).concat([1]));
+ var predio_padL=34,predio_padR=10,predio_padT=14,predio_padB=24,
+     predio_W=predio_w-predio_padL-predio_padR,
+     predio_H=predio_h-predio_padT-predio_padB,
+     predio_mid=predio_padT+predio_H/2;
+ predio_ctx.clearRect(0,0,predio_w,predio_h);
+ predio_ctx.strokeStyle="#2a3770";predio_ctx.beginPath();
+ predio_ctx.moveTo(predio_padL,predio_mid);
+ predio_ctx.lineTo(predio_padL+predio_W,predio_mid);predio_ctx.stroke();
+ var predio_bw=Math.max(2,predio_W/predio_series.length*.62);
+ predio_series.forEach(function(predio_p,predio_i){
+  var predio_x=predio_padL+predio_W*(predio_i+.5)/predio_series.length-predio_bw/2,
+      predio_bh=(predio_p.resultR/predio_maxV)*(predio_H/2-6);
+  predio_ctx.fillStyle=predio_p.resultR>=0?"#4ade80":"#f87171";
+  predio_ctx.fillRect(predio_x,predio_bh>=0?predio_mid-predio_bh:predio_mid,
+   predio_bw,Math.max(1,Math.abs(predio_bh)));
+ });
+ predio_ctx.strokeStyle="#f5b544";predio_ctx.lineWidth=2;predio_ctx.beginPath();
+ predio_cums.forEach(function(predio_c,predio_i){
+  var predio_x=predio_padL+predio_W*(predio_i+.5)/predio_series.length,
+      predio_y=predio_mid-(predio_c/predio_maxC)*(predio_H/2-6);
+  if(predio_i===0)predio_ctx.moveTo(predio_x,predio_y);
+  else predio_ctx.lineTo(predio_x,predio_y);
+ });
+ predio_ctx.stroke();predio_ctx.lineWidth=1;
+ predio_ctx.fillStyle="#9fb0d8";predio_ctx.font="11px system-ui";
+ predio_ctx.fillText("barras: resultado do dia (R) · backend",predio_padL,12);
+ predio_ctx.fillStyle="#f5b544";
+ predio_ctx.fillText("linha: acumulado "+fmtR(predio_cums[predio_cums.length-1]),
+  predio_padL+230,12);
+}
 function kpi(label,value,sub,klass){return '<div class="stat"><small>'+label+'</small><b class="'+(klass||"")+'">'+value+'</b><small>'+sub+'</small></div>'}
 function botTable(list,title){
  var rows=OPERATORS.map(function(op){var a=botAgg(op.bot,list);
@@ -5004,6 +5544,40 @@ function render(){
  var body=$("dashBody");if(!body)return;
  document.querySelectorAll("#dashPanel [data-dash]").forEach(function(b){
   b.classList.toggle("on",b.getAttribute("data-dash")===view)});
+ var predio_seal=$("dashSeal"),predio_note=$("dashNote");
+ if(predio_dashConnected()){
+  var predio_period=predio_dashPeriod();
+  var predio_entry=predio_dashCache[predio_period];
+  if(predio_seal){predio_seal.textContent="MT5 DEMO — backend local";
+   predio_seal.style.borderColor="var(--green)";predio_seal.style.color="#bbf7d0";
+   predio_seal.style.background="rgba(5,46,22,.75)"}
+  if(predio_note)predio_note.textContent=
+   "Dashboard vindo do backend local (conta demo). Exportar baixa os registros do período:";
+  if(!predio_entry||Date.now()-predio_entry.at>10000){
+   if(Date.now()-predio_dashFailedAt>10000)predio_fetchDash(predio_period);
+  }
+  if(predio_entry){
+   body.innerHTML=predio_renderBackend(predio_period,predio_entry);
+   if(view==="evolucao"){
+    predio_drawBackendEvolution(predio_entry);
+    var predio_sel=$("dashBotSel");
+    if(predio_sel)predio_sel.addEventListener("change",function(){
+     selectedBot=predio_sel.value;render()});
+   }
+   return;
+  }
+  if(Date.now()-predio_dashFailedAt<=10000){
+   /* backend de estado ok, dashboard falhou: simulado rotulado abaixo */
+  }else{
+   body.innerHTML='<p class="dash-note">Buscando o dashboard no backend local…</p>';
+   return;
+  }
+ }
+ if(predio_seal){predio_seal.textContent="SIMULADO — aguardando fechamento da ponte MT5";
+  predio_seal.style.borderColor="";predio_seal.style.color="";
+  predio_seal.style.background=""}
+ if(predio_note)predio_note.textContent=
+  "Histórico diário salvo neste aparelho (localStorage), no formato que a ponte MT5 vai alimentar:";
  if(view==="hoje")body.innerHTML=renderHoje();
  else if(view==="evolucao"){body.innerHTML=renderEvolucao();drawEvolution();
   var sel=$("dashBotSel");if(sel)sel.addEventListener("change",function(){selectedBot=sel.value;render()})}
@@ -5018,18 +5592,26 @@ function download(name,text,type){
  setTimeout(function(){URL.revokeObjectURL(a.href);a.remove()},400);
 }
 var ej=$("dashExportJson"),ec=$("dashExportCsv");
+function predio_exportRecords(){
+ if(predio_dashConnected()){
+  var predio_entry=predio_dashCache[predio_dashPeriod()];
+  if(predio_entry&&predio_entry.records.length)return predio_entry.records;
+ }
+ return records;
+}
 if(ej)ej.addEventListener("click",function(){
  download("predio-de-bots-historico.json",JSON.stringify({exportedAt:new Date().toISOString(),
-  schema:"date,bot,asset,account,trades,wins,resultR,resultPct,drawdownR,source",records:records},null,2),
+  schema:"date,bot,asset,account,trades,wins,resultR,resultPct,drawdownR,source",records:predio_exportRecords()},null,2),
   "application/json")});
 if(ec)ec.addEventListener("click",function(){
  var head="date,bot,asset,account,trades,wins,resultR,resultPct,drawdownR,source";
- var lines=records.map(function(r){return [r.date,r.bot,r.asset,'"'+r.account+'"',r.trades,r.wins,
+ var lines=predio_exportRecords().map(function(r){return [r.date,r.bot,r.asset,'"'+r.account+'"',r.trades,r.wins,
   r.resultR,r.resultPct,r.drawdownR,r.source].join(",")});
  download("predio-de-bots-historico.csv",head+"\n"+lines.join("\n"),"text/csv")});
 window.addEventListener("resize",function(){if(view==="evolucao")drawEvolution()});
 /* Dia andando: hoje respira um pouco, sem virar fechamento oficial. */
 setInterval(function(){
+ if(predio_dashConnected())return;
  var ds=dates(),today=ds[ds.length-1];
  records.forEach(function(r){if(r.date===today&&r.source==="SIMULADO"&&r.trades>0){
   r.resultR=+(r.resultR+(Math.random()-.47)*.04).toFixed(2);
@@ -5037,6 +5619,11 @@ setInterval(function(){
  saveRecords();if(view==="hoje"||view==="evolucao")render();
 },20000);
 render();
+setInterval(function(){
+ var predio_now=predio_dashConnected();
+ if(predio_now!==predio_dashWasConnected){predio_dashWasConnected=predio_now;render()}
+ else if(predio_now&&(view==="hoje"))render();
+},5000);
 window.__predioDashboard={records:records,agg:agg,weekRecords:weekRecords,monthRecords:monthRecords,
  render:render,get view(){return view},setView:function(v){view=v;render()}};
 })();
@@ -5166,6 +5753,187 @@ stage.addEventListener("pointerdown",function(e){
  collapse();
 },true);
 window.__predioOverlayFix={collapse:collapse,closeAll:closeAll};
+})();
+</script>
+
+<style>
+/* ===== Indicador discreto do backend local (2026-12-21) ===== */
+#predioBackendPill{display:inline-flex;align-items:center;gap:.35rem;font-size:.72rem;
+ font-weight:800;color:#cfe0ff;background:rgba(8,12,34,.82);border:1px solid var(--line);
+ border-radius:999px;padding:.42rem .6rem;min-height:44px;backdrop-filter:blur(4px)}
+#predioBackendPill .cz_dot{width:.55rem;height:.55rem;border-radius:50%;background:#94a3b8;flex:none}
+#predioBackendPill.cz_on{border-color:var(--green);color:#bbf7d0}
+#predioBackendPill.cz_on .cz_dot{background:var(--green);animation:pulse 1.6s infinite}
+#predioBackendToast{position:absolute;z-index:11;left:50%;bottom:4.2rem;transform:translateX(-50%);
+ width:min(560px,calc(100% - 1.2rem));display:none;background:rgba(59,7,7,.96);
+ border:1px solid #f87171;color:#fee2e2;border-radius:.9rem;padding:.7rem .85rem;
+ font-size:.85rem;font-weight:700;box-shadow:0 14px 40px rgba(0,0,0,.5)}
+#predioBackendToast.cz_show{display:block}
+@media(max-width:760px){#predioBackendPill{font-size:.66rem;padding:.35rem .5rem}
+ #predioBackendToast{bottom:calc(var(--sheetH,0px) + 4rem)}}
+</style>
+<script>
+/* ===== Ligação visual com o backend local (2026-12-21) =====
+   Indicador discreto, banner/selo, kill switch SOMENTE LEITURA vindo do
+   backend (o prédio não guarda token e nunca chama POST /api/control),
+   decisões do backend no feed e contas demo do backend quando houver.
+   Sem backend: tudo segue simulado e rotulado, como antes. */
+(function(){
+"use strict";
+var cz_feed=window.__PredioFeed;
+if(!cz_feed||!cz_feed.backend)return;
+var cz_stage=document.getElementById("stage"),
+    cz_bannerText=document.querySelector(".banner span:last-child"),
+    cz_bannerOriginal=cz_bannerText?cz_bannerText.textContent:"",
+    cz_killBtn=document.getElementById("killBtn"),
+    cz_phaseLabel=document.getElementById("phaseLabel"),
+    cz_accountsEl=document.getElementById("accounts"),
+    cz_accountsOriginal=cz_accountsEl?cz_accountsEl.innerHTML:"",
+    cz_accountsSig="",cz_wasConnected=false,cz_seenDecisions={},
+    cz_toastTimer=null;
+var cz_pill=document.createElement("span");
+cz_pill.id="predioBackendPill";cz_pill.setAttribute("role","status");
+cz_pill.innerHTML='<span class="cz_dot" aria-hidden="true"></span><span class="cz_txt">simulado · sem backend</span>';
+var cz_hudBl=document.querySelector(".hud.bl");
+if(cz_hudBl)cz_hudBl.insertBefore(cz_pill,cz_hudBl.firstChild);
+var cz_toast=document.createElement("div");
+cz_toast.id="predioBackendToast";cz_toast.setAttribute("role","alert");
+if(cz_stage)cz_stage.appendChild(cz_toast);
+function cz_esc(cz_v){
+ return String(cz_v===undefined||cz_v===null?"":cz_v)
+  .replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;")
+  .replace(/"/g,"&quot;");
+}
+function cz_showToast(cz_msg){
+ cz_toast.textContent=cz_msg;cz_toast.classList.add("cz_show");
+ if(cz_toastTimer)clearTimeout(cz_toastTimer);
+ cz_toastTimer=setTimeout(function(){cz_toast.classList.remove("cz_show")},7000);
+}
+/* Kill switch com backend: NÃO controla nada daqui. Mostra o estado que
+   veio do backend e instrui parar pelo backend/EA. Sem token no prédio. */
+document.addEventListener("click",function(cz_ev){
+ var cz_target=cz_ev.target;
+ if(!cz_target||!cz_target.closest||!cz_target.closest("#killBtn"))return;
+ if(!cz_feed.backend.connected)return; /* simulado: kill local/visual de sempre */
+ cz_ev.preventDefault();cz_ev.stopPropagation();
+ var cz_state=cz_feed.backend.killSwitch===true?"ATIVO (prédio parado pelo backend)":
+  cz_feed.backend.killSwitch===false?"liberado (backend operando em demo)":
+  "não informado pelo backend";
+ cz_showToast("Kill switch do backend: "+cz_state+". O prédio não guarda token "+
+  "e não envia comando — para parar ou religar, use o backend/EA "+
+  "(POST /api/control com token, fora do prédio) ou pare o EA direto no MT5 demo.");
+},true);
+function cz_renderDecisions(){
+ var cz_list=cz_feed.backend.lastDecisions;
+ var cz_feedEl=document.getElementById("feed");
+ if(!cz_feedEl||!Array.isArray(cz_list)||!cz_list.length)return;
+ cz_list.slice().reverse().forEach(function(cz_dec){
+  if(!cz_dec)return;
+  var cz_title=cz_dec.title||cz_dec.action||cz_dec.decision||cz_dec.message||"";
+  if(!cz_title)return;
+  var cz_key=String(cz_dec.id||"")+"|"+String(cz_dec.time||cz_dec.timestamp||cz_dec.ts||"")+
+   "|"+String(cz_dec.bot||cz_dec.name||"")+"|"+cz_title;
+  if(cz_seenDecisions[cz_key])return;
+  cz_seenDecisions[cz_key]=1;
+  var cz_when=cz_dec.time||cz_dec.timestamp||cz_dec.ts||null;
+  var cz_timeTxt="--:--";
+  if(cz_when){
+   var cz_d=new Date(typeof cz_when==="number"?cz_when:Date.parse(cz_when));
+   if(!isNaN(cz_d))cz_timeTxt=String(cz_d.getHours()).padStart(2,"0")+":"+
+    String(cz_d.getMinutes()).padStart(2,"0");
+  }
+  var cz_li=document.createElement("li");
+  cz_li.className="fresh";cz_li.setAttribute("data-backend","1");
+  cz_li.innerHTML="<time>"+cz_timeTxt+'</time><span><span class="tag2" '+
+   'style="--rc:#4ade80">'+cz_esc(String(cz_dec.bot||cz_dec.name||"BACKEND").toUpperCase())+
+   "</span><b>"+cz_esc(cz_title)+"</b>"+
+   (cz_dec.reason||cz_dec.why||cz_dec.motivo?
+    '<span class="why">Motivo: '+cz_esc(cz_dec.reason||cz_dec.why||cz_dec.motivo)+"</span>":"")+
+   '<span class="why">MT5 DEMO · backend local</span></span>';
+  cz_feedEl.insertBefore(cz_li,cz_feedEl.firstChild);
+  while(cz_feedEl.children.length>36)cz_feedEl.removeChild(cz_feedEl.lastChild);
+ });
+}
+function cz_renderAccounts(){
+ if(!cz_accountsEl)return;
+ var cz_bots=cz_feed.backend.bots||[];
+ var cz_byAccount={},cz_any=false;
+ cz_bots.forEach(function(cz_bot){
+  if(!cz_bot)return;
+  var cz_r=Number(cz_bot.resultR!==undefined?cz_bot.resultR:
+   (cz_bot.pnlR!==undefined?cz_bot.pnlR:cz_bot.r));
+  if(!isFinite(cz_r))return;
+  var cz_acct=String(cz_bot.account||"Conta demo (backend)");
+  if(!cz_byAccount[cz_acct])cz_byAccount[cz_acct]={r:0,bots:[]};
+  cz_byAccount[cz_acct].r+=cz_r;
+  cz_byAccount[cz_acct].bots.push(String(cz_bot.name||cz_bot.bot||cz_bot.id||"bot"));
+  cz_any=true;
+ });
+ if(!cz_any)return;
+ var cz_sig=JSON.stringify(cz_byAccount);
+ if(cz_sig===cz_accountsSig&&cz_accountsEl.innerHTML.indexOf("backend local")>=0)return;
+ cz_accountsSig=cz_sig;
+ var cz_total=0,cz_html="";
+ Object.keys(cz_byAccount).forEach(function(cz_acct){
+  var cz_row=cz_byAccount[cz_acct];cz_total+=cz_row.r;
+  cz_html+='<div class="row"><div><b>'+cz_esc(cz_acct)+"</b><small>"+
+   cz_esc(cz_row.bots.join(" · "))+" · MT5 DEMO · backend local</small></div>"+
+   '<div class="r '+(cz_row.r>=0?"pos":"neg")+'">'+
+   (cz_row.r>=0?"+":"")+cz_row.r.toFixed(2).replace(".",",")+
+   "R<small>dia demo</small></div></div>";
+ });
+ cz_html+='<div class="row total"><div><b>Prédio inteiro</b>'+
+  "<small>soma das contas demo do backend · sem garantia</small></div>"+
+  '<div class="r '+(cz_total>=0?"pos":"neg")+'">'+
+  (cz_total>=0?"+":"")+cz_total.toFixed(2).replace(".",",")+
+  "R<small>dia demo</small></div></div>";
+ cz_accountsEl.innerHTML=cz_html;
+}
+function cz_update(){
+ var cz_connected=cz_feed.backend.connected;
+ var cz_txt=cz_pill.querySelector(".cz_txt");
+ cz_pill.classList.toggle("cz_on",cz_connected);
+ if(cz_connected){
+  var cz_stale=cz_feed.backend.staleSeconds;
+  cz_txt.textContent="MT5 DEMO · backend local";
+  cz_pill.title="Backend local conectado (127.0.0.1:8765)"+
+   (typeof cz_stale==="number"?" · feed com "+Math.round(cz_stale)+"s":"")+
+   " · somente leitura";
+  if(cz_bannerText)cz_bannerText.textContent=
+   "MT5 DEMO — backend local · gráficos, posições e dashboard da conta demo via backend local · o prédio não envia ordem nem guarda token · sem garantia de resultado";
+  if(cz_phaseLabel&&cz_phaseLabel.textContent.indexOf("SIMULADO")>=0)
+   cz_phaseLabel.textContent=cz_phaseLabel.textContent.replace("SIMULADO","MT5 DEMO");
+  if(cz_killBtn){
+   cz_killBtn.textContent=cz_feed.backend.killSwitch===true?
+    "⏻ Kill switch ATIVO (backend)":
+    cz_feed.backend.killSwitch===false?"⏻ Kill switch liberado (backend)":
+    "⏻ Kill switch (backend)";
+   cz_killBtn.classList.toggle("revive",cz_feed.backend.killSwitch===true);
+  }
+  cz_renderDecisions();cz_renderAccounts();
+ }else{
+  cz_txt.textContent="simulado · sem backend";
+  cz_pill.title="Sem backend local fresco: prédio em modo simulado rotulado";
+  if(cz_bannerText)cz_bannerText.textContent=cz_bannerOriginal;
+  if(cz_phaseLabel&&cz_phaseLabel.textContent.indexOf("MT5 DEMO")>=0)
+   cz_phaseLabel.textContent=cz_phaseLabel.textContent.replace("MT5 DEMO","SIMULADO");
+  if(cz_wasConnected){
+   if(cz_killBtn){
+    cz_killBtn.textContent=cz_killBtn.classList.contains("revive")&&
+     cz_feed.backend.killSwitch!==true?"↻ Religar o prédio":"⏻ Kill switch";
+    if(cz_feed.backend.killSwitch===true)cz_killBtn.classList.remove("revive");
+   }
+   if(cz_accountsEl&&cz_accountsSig){
+    cz_accountsEl.innerHTML=cz_accountsOriginal;cz_accountsSig="";
+   }
+  }
+ }
+ cz_wasConnected=cz_connected;
+}
+cz_feed.onTick(cz_update);
+setInterval(cz_update,700);
+cz_update();
+window.__predioBackendUI={update:cz_update,pill:cz_pill};
 })();
 </script>
 </html>
